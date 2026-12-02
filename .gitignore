@@ -1,0 +1,17 @@
+.env
+backend/.env
+backend/.venv/
+backend/__pycache__/
+backend/**/__pycache__/
+backend/.pytest_cache/
+backend/.test-uploads/
+backend/civicai.db
+backend/uploads/*
+!backend/uploads/.gitkeep
+backend/models/*.pt
+frontend/node_modules/
+frontend/dist/
+frontend/*.tsbuildinfo
+frontend/.env.local
+*.pyc
+
