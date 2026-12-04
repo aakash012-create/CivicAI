@@ -48,10 +48,11 @@ export default function MapPanel({
   center,
   zoom,
 }: MapPanelProps) {
-  const mapCenter: [number, number] = center ?? (reports.length
-    ? [reports[0].latitude, reports[0].longitude]
+  const locatedReports = reports.filter((report) => report.latitude !== null && report.longitude !== null)
+  const mapCenter: [number, number] = center ?? (locatedReports.length
+    ? [locatedReports[0].latitude!, locatedReports[0].longitude!]
     : worldCenter)
-  const mapZoom = zoom ?? (reports.length ? 13 : 2)
+  const mapZoom = zoom ?? (locatedReports.length ? 13 : 2)
   return (
     <div className={`relative overflow-hidden rounded-2xl ${className}`}>
       <MapContainer center={mapCenter as LatLngExpression} zoom={mapZoom} scrollWheelZoom={false} className="h-full min-h-[240px] w-full">
@@ -61,10 +62,10 @@ export default function MapPanel({
         />
         <MapCenterHandler center={mapCenter} zoom={zoom} />
         <MapClickHandler enabled={pickable} onPick={onPick} />
-        {reports.map((report) => (
+        {locatedReports.map((report) => (
           <CircleMarker
             key={report.id}
-            center={[report.latitude, report.longitude]}
+            center={[report.latitude!, report.longitude!]}
             radius={report.severity >= 4 ? 8 : 6}
             pathOptions={{ color: '#fff', weight: 2, fillColor: markerColor(report.severity), fillOpacity: 0.95 }}
           >

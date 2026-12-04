@@ -1,8 +1,8 @@
 # CivicAI
 
-CivicAI is a standalone civic issue tracker. Citizens can register, submit a report with a photo and map location, and follow its status. Administrators can manage field worker accounts, review evidence, and update reports through resolution. Reports are stored in PostgreSQL in the Docker setup; SQLite is supported for local development.
+CivicAI is a multi-issue grievance tracker. Citizens can report infrastructure problems, government-service issues, cybercrime/online fraud, health and education concerns, company/consumer complaints, and other community problems. Reports can include a photo and an optional map location; the app suggests a receiving office and lets the reporter specify an exact agency or company. Administrators manage staff and review reports, evidence, triage, and status.
 
-CivicAI does not automatically send reports to an external municipal service. A connection to a municipality requires that service's API and authorization.
+Office selection is an internal CivicAI routing suggestion. CivicAI does not file or send reports to a government, police, minister, company, or other external system. Real delivery requires verified contacts or an authorized API for that specific organization. For immediate danger or confidential legal/emergency reporting, use the appropriate official channel directly.
 
 ## Run locally
 
@@ -37,6 +37,8 @@ Signed-in users can change their password from the key icon in the top bar.
 
 Citizen registration currently does not send email verification or password reset emails. Configure an email provider and account recovery flow before opening a public service to unrestricted sign-ups.
 
+Cybercrime, government-service, health, consumer/company, employment, and women/child-safety reports are private to their reporter and signed-in CivicAI staff. Their photos stay in local upload storage even when public-report Supabase storage is configured. Private reports are not visible to other citizens. Do not submit passwords, one-time codes, card details, or information requiring emergency response.
+
 For Docker, the generated administrator email is `admin@civicai.local` unless `CIVICAI_ADMIN_EMAIL` is set. Find the generated one-time password in the API startup output or run `docker compose logs api`. Save it securely. If you set `CIVICAI_ADMIN_PASSWORD`, use that instead.
 
 When the new version starts against an existing CivicAI database, it removes only rows tagged as seeded sample data and removes the three old demo accounts. Reports submitted through those old accounts are kept and reassigned to the initial administrator. The PostgreSQL volume and uploaded report photos are preserved.
@@ -45,9 +47,9 @@ When the new version starts against an existing CivicAI database, it removes onl
 
 The app works without AI credentials. A rule-based fallback assigns a category, severity, and summary so reports remain usable offline.
 
-- **Gemini:** set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` (defaults to `gemini-3.8-flash`) in `backend/.env`. Reports send text and, when attached, the image to Gemini's Interactions API for structured classification and a short triage summary. Requests use `store=false`; the key stays on the server. Gemini models and request formats can change, so check the [official model list](https://ai.google.dev/gemini-api/docs/models) and [Interactions API guide](https://ai.google.dev/gemini-api/docs/interactions) when configuring a deployment.
+- **Gemini:** for Docker, set `GEMINI_API_KEY` and optionally `GEMINI_MODEL` (defaults to `gemini-3.8-flash`) in the root `.env`; for local API development, use `backend/.env`. Reports send text and, when attached, the image to Gemini's Interactions API for structured classification and a short triage summary. Requests use `store=false`; the key stays on the server. Private reports stay private inside CivicAI, but their text and attached image are still sent to Gemini for analysis when the key is enabled. Check the [official model list](https://ai.google.dev/gemini-api/docs/models) and [Interactions API guide](https://ai.google.dev/gemini-api/docs/interactions) when configuring a deployment.
 - **YOLO:** install the optional package with `pip install -r requirements-ai.txt`, then place compatible weights at `backend/models/civicai.pt` or set `YOLO_MODEL_PATH` to a local weights file. The API loads the model only when the file exists. Default COCO weights detect general objects; reliable pothole and dumping detection requires compatible civic-issue weights. Weights are not included.
-- YOLO detections are included as context for Gemini or the rule-based triage. Missing weights, optional dependencies, or provider errors fall back gracefully.
+- YOLO detections are included as context for Gemini or the rule-based triage. Missing weights, optional dependencies, or provider errors fall back gracefully. AI results are advisory and staff should review them.
 
 AI severity is a triage aid. Staff should review and correct classifications.
 
@@ -59,7 +61,7 @@ The default database is `backend/civicai.db`. Set `DATABASE_URL` to a PostgreSQL
 postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require
 ```
 
-Tables are created at API startup. No sample reports or demo accounts are seeded. Images are stored in `backend/uploads` locally; Docker keeps them in a named volume. Hosted deployments can use Supabase Postgres and Storage as described below.
+Tables are created and older report tables are upgraded at API startup. No sample reports or demo accounts are seeded. Images are stored in `backend/uploads` locally; Docker keeps them in a named volume. Hosted deployments can use Supabase Postgres and Storage as described below. Images are served through an authenticated report endpoint.
 
 ## Docker Compose
 

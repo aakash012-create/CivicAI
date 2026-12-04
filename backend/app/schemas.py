@@ -74,9 +74,12 @@ class ReportOut(BaseModel):
     category: str
     status: ReportStatus
     severity: int
-    latitude: float
-    longitude: float
+    latitude: float | None
+    longitude: float | None
     address: str
+    routing_destination: str
+    recipient_name: str
+    is_private: bool
     image_url: str | None
     ai_summary: str
     ai_labels: list[str]
@@ -107,6 +110,7 @@ class AnalyticsOut(BaseModel):
     resolution_rate: float
     average_resolution_hours: float | None
     by_category: list[ChartItem]
+    by_destination: list[ChartItem]
     last_seven_days: list[ChartItem]
 
 

@@ -254,8 +254,8 @@ function App() {
 
         <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8 lg:px-9">
           {loadError && <div role="alert" className="mb-5 flex items-center justify-between rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{loadError}</span><button onClick={() => setRefreshKey((key) => key + 1)} className="ml-3 shrink-0 font-semibold underline">Try again</button></div>}
-          {view === 'overview' && <Overview user={user} reports={reports} analytics={analytics} aiStatus={aiStatus} loading={loadingData} isStaff={isStaff} onViewReports={() => setView('reports')} onOpenReport={() => setReportModal(true)} onStatusChange={changeStatus} statusBusy={statusBusy} />}
-          {view === 'reports' && <ReportsView reports={reports} loading={loadingData} isStaff={isStaff} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onStatusChange={changeStatus} statusBusy={statusBusy} />}
+          {view === 'overview' && token && <Overview token={token} user={user} reports={reports} analytics={analytics} aiStatus={aiStatus} loading={loadingData} isStaff={isStaff} onViewReports={() => setView('reports')} onOpenReport={() => setReportModal(true)} onStatusChange={changeStatus} statusBusy={statusBusy} />}
+          {view === 'reports' && token && <ReportsView token={token} reports={reports} loading={loadingData} isStaff={isStaff} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onStatusChange={changeStatus} statusBusy={statusBusy} />}
           {view === 'map' && <MapView reports={reports} loading={loadingData} onViewReports={() => setView('reports')} />}
           {view === 'team' && user.role === 'admin' && token && <TeamView token={token} />}
         </div>
@@ -461,6 +461,7 @@ function PasswordModal({ token, onClose, onChanged }: { token: string; onClose: 
 }
 
 function Overview({
+  token,
   user,
   reports,
   analytics,
@@ -472,6 +473,7 @@ function Overview({
   onStatusChange,
   statusBusy,
 }: {
+  token: string
   user: User
   reports: Report[]
   analytics: Analytics | null
@@ -526,9 +528,14 @@ function Overview({
       </section>
     </div>
 
+    {analytics?.by_destination.length ? <section className="rounded-2xl border border-line bg-white p-4 shadow-card sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-sm font-semibold text-[#27322a]">Suggested office routing</h3><p className="mt-1 text-[11px] text-slate-500">Internal CivicAI recommendations only; reports are not filed with outside offices.</p></div><span className="rounded-lg bg-[#f2f7ed] px-2.5 py-1.5 text-[10px] font-semibold text-leaf">By destination</span></div>
+      <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">{analytics.by_destination.map((item) => <div key={item.label} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-[#fcfdfa] px-3 py-2.5"><span className="text-xs text-slate-600">{item.label}</span><span className="rounded-lg bg-white px-2 py-1 text-xs font-semibold text-ink">{item.value}</span></div>)}</div>
+    </section> : null}
+
     <section className="overflow-hidden rounded-2xl border border-line bg-white shadow-card">
       <div className="flex items-center justify-between border-b border-line px-4 py-4 sm:px-5"><div><h3 className="text-sm font-semibold text-[#27322a]">Priority reports</h3><p className="mt-1 text-[11px] text-slate-500">The most urgent reports in your area</p></div><button onClick={onViewReports} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-leaf transition hover:bg-green-50">View all <ChevronRight size={14} /></button></div>
-      {loading ? <div className="grid min-h-40 place-items-center text-xs text-slate-400"><LoaderCircle size={18} className="animate-spin" /></div> : topReports.length ? <div className="divide-y divide-line">{topReports.map((report) => <ReportRow key={report.id} report={report} isStaff={isStaff} onStatusChange={onStatusChange} statusBusy={statusBusy === report.id} />)}</div> : <EmptyReports onOpenReport={onOpenReport} />}
+      {loading ? <div className="grid min-h-40 place-items-center text-xs text-slate-400"><LoaderCircle size={18} className="animate-spin" /></div> : topReports.length ? <div className="divide-y divide-line">{topReports.map((report) => <ReportRow key={report.id} token={token} report={report} isStaff={isStaff} onStatusChange={onStatusChange} statusBusy={statusBusy === report.id} />)}</div> : <EmptyReports onOpenReport={onOpenReport} />}
     </section>
     <div className="flex flex-col justify-between gap-2 pb-2 text-[10px] text-slate-400 sm:flex-row"><span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} /> Standalone report tracking workspace</span><span>AI triage: {aiStatus?.gemini_enabled ? aiStatus.gemini_model : 'rule-based fallback'}{aiStatus?.yolo_enabled ? ' + local YOLO' : ''}</span></div>
   </div>
@@ -544,13 +551,13 @@ function MetricCard({ label, value, caption, icon: Icon, tone }: { label: string
   return <div className="rounded-2xl border border-line bg-white p-4 shadow-card sm:p-5"><div className="flex items-start justify-between gap-2"><div className="text-[11px] font-medium text-slate-500 sm:text-xs">{label}</div><span className={`grid h-8 w-8 shrink-0 place-items-center rounded-xl ${tones[tone]}`}><Icon size={16} /></span></div><div className="mt-2 text-[26px] font-semibold tracking-[-.045em] text-[#263128] sm:text-[29px]">{value}</div><div className="mt-1 text-[10px] text-slate-400 sm:text-[11px]">{caption}</div></div>
 }
 
-function ReportRow({ report, isStaff, onStatusChange, statusBusy }: { report: Report; isStaff: boolean; onStatusChange: (id: number, status: ReportStatus) => void; statusBusy: boolean }) {
+function ReportRow({ token, report, isStaff, onStatusChange, statusBusy }: { token: string; report: Report; isStaff: boolean; onStatusChange: (id: number, status: ReportStatus) => void; statusBusy: boolean }) {
   const [detailsOpen, setDetailsOpen] = useState(false)
   return <article className="flex flex-col gap-3 px-4 py-4 transition hover:bg-[#fcfdfa] sm:flex-row sm:items-center sm:px-5">
     <span className={`mt-0.5 h-9 w-1 shrink-0 rounded-full ${report.severity >= 5 ? 'bg-[#df6854]' : report.severity >= 4 ? 'bg-[#e6a64d]' : 'bg-[#78a788]'}`} />
-    <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h4 className="text-xs font-semibold text-[#29332b] sm:text-sm">{report.title}</h4>{report.is_duplicate && <span className="rounded-full bg-[#f5f1e9] px-2 py-0.5 text-[9px] font-semibold text-[#927041]">Possible duplicate</span>}</div><p className="mt-1 line-clamp-1 text-[11px] text-slate-500">{report.description}</p><div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400"><span className="inline-flex items-center gap-1"><MapPin size={11} />{report.address || 'Pinned location'}</span><span>{report.category}</span><span>{relativeTime(report.created_at)}</span><button onClick={() => setDetailsOpen(true)} className="font-semibold text-leaf hover:underline">View photo & location</button></div></div>
+    <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><h4 className="text-xs font-semibold text-[#29332b] sm:text-sm">{report.title}</h4>{report.is_duplicate && <span className="rounded-full bg-[#f5f1e9] px-2 py-0.5 text-[9px] font-semibold text-[#927041]">Possible duplicate</span>}{report.is_private && <span className="rounded-full bg-[#f2eff8] px-2 py-0.5 text-[9px] font-semibold text-[#78659c]">Private</span>}</div><p className="mt-1 line-clamp-1 text-[11px] text-slate-500">{report.description}</p><div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400"><span className="inline-flex items-center gap-1">{report.latitude !== null && report.longitude !== null ? <><MapPin size={11} />{report.address || 'Pinned location'}</> : 'No map location'}</span><span>{report.category}</span><span>To: {report.routing_destination}</span>{report.recipient_name && <span>{report.recipient_name}</span>}<span>{relativeTime(report.created_at)}</span><button onClick={() => setDetailsOpen(true)} className="font-semibold text-leaf hover:underline">View report details</button></div></div>
     <div className="flex items-center justify-between gap-2 sm:justify-end"><StatusBadge status={report.status} /><span className={`rounded-lg px-2 py-1 text-[9px] font-bold uppercase tracking-wide ${report.severity >= 5 ? 'bg-red-50 text-[#b95344]' : report.severity >= 4 ? 'bg-amber-50 text-[#a6752e]' : 'bg-slate-100 text-slate-500'}`}>P{6 - report.severity} priority</span>{isStaff && <label className="sr-only" htmlFor={`status-${report.id}`}>Update {report.title} status</label>}{isStaff && <select id={`status-${report.id}`} disabled={statusBusy} value={report.status} onChange={(event) => onStatusChange(report.id, event.target.value as ReportStatus)} className="max-w-32 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-[10px] font-semibold text-slate-600 outline-none focus:border-green-400 disabled:opacity-60"><option value="reported">Reported</option><option value="under_review">Under review</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select>}</div>
-    {detailsOpen && <Suspense fallback={<div className="fixed inset-0 z-[1250] grid place-items-center bg-[#14251c]/60 text-sm font-medium text-white">Loading report details…</div>}><ReportDetailModal report={report} isStaff={isStaff} statusBusy={statusBusy} onClose={() => setDetailsOpen(false)} onStatusChange={onStatusChange} /></Suspense>}
+    {detailsOpen && <Suspense fallback={<div className="fixed inset-0 z-[1250] grid place-items-center bg-[#14251c]/60 text-sm font-medium text-white">Loading report details…</div>}><ReportDetailModal token={token} report={report} isStaff={isStaff} statusBusy={statusBusy} onClose={() => setDetailsOpen(false)} onStatusChange={onStatusChange} /></Suspense>}
   </article>
 }
 
@@ -564,7 +571,8 @@ function StatusBadge({ status }: { status: ReportStatus }) {
   return <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-semibold ${classes[status]}`}><span className="h-1.5 w-1.5 rounded-full bg-current opacity-70" />{statusLabels[status]}</span>
 }
 
-function ReportsView({ reports, loading, isStaff, search, setSearch, statusFilter, setStatusFilter, onStatusChange, statusBusy }: {
+function ReportsView({ token, reports, loading, isStaff, search, setSearch, statusFilter, setStatusFilter, onStatusChange, statusBusy }: {
+  token: string
   reports: Report[]
   loading: boolean
   isStaff: boolean
@@ -579,7 +587,7 @@ function ReportsView({ reports, loading, isStaff, search, setSearch, statusFilte
     <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><div className="text-xs font-medium text-slate-500">Community / Reports</div><h1 className="mt-2 text-[28px] font-semibold tracking-[-.05em]">All reports</h1><p className="mt-1 text-sm text-slate-500">Follow issues from first report through resolution.</p></div><div className="text-xs text-slate-500"><span className="font-semibold text-ink">{reports.length}</span> reports shown</div></div>
     <section className="overflow-hidden rounded-2xl border border-line bg-white shadow-card">
       <div className="flex flex-col gap-3 border-b border-line p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"><div className="relative flex-1 sm:max-w-md"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by issue, street, or category" className="w-full rounded-xl border border-slate-200 bg-[#fbfcfa] py-2.5 pl-9 pr-3 text-xs outline-none focus:border-green-300" /></div><div className="flex items-center gap-2"><span className="text-[11px] text-slate-500">Status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-600 outline-none focus:border-green-300"><option value="">All statuses</option><option value="reported">Reported</option><option value="under_review">Under review</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select></div></div>
-      {loading ? <div className="grid min-h-56 place-items-center text-sm text-slate-400"><LoaderCircle size={19} className="animate-spin" /></div> : reports.length ? <div className="divide-y divide-line">{reports.map((report) => <ReportRow key={report.id} report={report} isStaff={isStaff} onStatusChange={onStatusChange} statusBusy={statusBusy === report.id} />)}</div> : <div className="px-5 py-16 text-center"><Search className="mx-auto text-slate-300" size={25} /><div className="mt-3 text-sm font-semibold text-slate-700">No reports match those filters</div><p className="mt-1 text-xs text-slate-500">Try a different search or status.</p></div>}
+      {loading ? <div className="grid min-h-56 place-items-center text-sm text-slate-400"><LoaderCircle size={19} className="animate-spin" /></div> : reports.length ? <div className="divide-y divide-line">{reports.map((report) => <ReportRow key={report.id} token={token} report={report} isStaff={isStaff} onStatusChange={onStatusChange} statusBusy={statusBusy === report.id} />)}</div> : <div className="px-5 py-16 text-center"><Search className="mx-auto text-slate-300" size={25} /><div className="mt-3 text-sm font-semibold text-slate-700">No reports match those filters</div><p className="mt-1 text-xs text-slate-500">Try a different search or status.</p></div>}
     </section>
   </div>
 }

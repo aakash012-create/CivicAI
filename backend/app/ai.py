@@ -5,9 +5,9 @@ import urllib.request
 from pathlib import Path
 
 from .config import GEMINI_API_KEY, GEMINI_MODEL, YOLO_MODEL_PATH
+from .routing import CATEGORIES
 
 
-CATEGORIES = ["Roads", "Waste", "Street lighting", "Water", "Public safety", "Other"]
 _yolo_model = None
 _yolo_attempted = False
 
@@ -57,6 +57,16 @@ def _fallback(description: str, requested_category: str, detections: list[str]) 
         "Street lighting": ("light", "lamp", "dark", "streetlight", "street light"),
         "Water": ("water", "leak", "drain", "flood", "sewer", "pipe"),
         "Public safety": ("unsafe", "hazard", "exposed", "danger", "fallen", "blocked"),
+        "Cybercrime / Online fraud": ("cyber", "phishing", "scam", "fraud", "hacked", "online", "otp"),
+        "Government services": ("government", "office", "bribe", "corruption", "certificate", "benefit"),
+        "Health & medical": ("hospital", "doctor", "medicine", "clinic", "health", "medical"),
+        "Education": ("school", "teacher", "college", "education", "student", "exam"),
+        "Consumer & company complaints": ("company", "product", "refund", "consumer", "service", "delivery"),
+        "Telecom & internet": ("internet", "mobile network", "telecom", "broadband", "sim card"),
+        "Environment & pollution": ("pollution", "smoke", "noise", "tree", "environment", "chemical"),
+        "Housing & land": ("housing", "rent", "land", "property", "tenant", "eviction"),
+        "Employment & labour": ("salary", "wages", "employer", "labour", "employment", "workplace"),
+        "Women & child safety": ("child", "woman", "women", "harassment", "domestic violence", "abuse"),
     }
     category = requested_category
     if category == "Other":
@@ -91,8 +101,8 @@ def _gemini_analysis(
     if not GEMINI_API_KEY:
         return None
     prompt = (
-        "Triage this citizen-submitted city maintenance report. Return only JSON with keys "
-        '"category" (one of Roads, Waste, Street lighting, Water, Public safety, Other), '
+        "Triage this citizen-submitted community grievance. Return only JSON with keys "
+        f'"category" (one of {", ".join(CATEGORIES)}), '
         '"severity" (integer 1 to 5; 5 is most urgent), "summary" (one sentence), '
         'and "labels" (array of up to 4 short strings). Do not claim an emergency response. '
         f"Selected category: {requested_category}. Description: {description}. "

@@ -18,14 +18,15 @@ os.environ["YOLO_MODEL_PATH"] = str(Path(__file__).resolve().parents[1] / "missi
 os.environ["UPLOAD_DIR"] = str(Path(__file__).resolve().parents[1] / ".test-uploads")
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
 
 from app.database import Base
-from app.main import app, _initialize_database
+from app.main import app, _initialize_database, _migrate_existing_report_schema
 from app import ai
 from app.models import Report, User, utc_now
+from app.routing import CATEGORIES
 
 
 @pytest.fixture(scope="module")
@@ -106,8 +107,61 @@ def test_report_submission_uploads_photo_and_flags_nearby_duplicate(client: Test
     assert report["image_url"].startswith("/uploads/")
     assert report["is_duplicate"] is True
     assert report["duplicate_of_id"] is not None
-    image_response = client.get(report["image_url"])
+    image_response = client.get(
+        f"/api/reports/{report['id']}/image",
+        headers={"Authorization": f"Bearer {token}"},
+    )
     assert image_response.status_code == 200
+
+
+def test_multi_issue_routing_supports_private_locationless_cyber_reports(client: TestClient):
+    _, owner_token = register_citizen(client)
+    report_response = client.post(
+        "/api/reports",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        data={
+            "description": "Someone sent me a fake bank link and tried to steal my money.",
+            "category": "Cybercrime / Online fraud",
+            "routing_destination": "Automatic recommendation",
+            "recipient_name": "District cybercrime desk",
+        },
+    )
+    assert report_response.status_code == 201
+    report = report_response.json()
+    assert report["category"] == "Cybercrime / Online fraud"
+    assert report["routing_destination"] == "Police cybercrime cell"
+    assert report["recipient_name"] == "District cybercrime desk"
+    assert report["latitude"] is None and report["longitude"] is None
+    assert report["is_private"] is True
+
+    _, other_token = register_citizen(client)
+    other_headers = {"Authorization": f"Bearer {other_token}"}
+    other_feed = client.get("/api/reports", headers=other_headers).json()
+    assert all(item["id"] != report["id"] for item in other_feed)
+    assert client.get(f"/api/reports/{report['id']}", headers=other_headers).status_code == 404
+    assert client.get(f"/api/reports/{report['id']}/image", headers=other_headers).status_code == 404
+    assert any(item["id"] == report["id"] for item in client.get(
+        "/api/reports", headers={"Authorization": f"Bearer {owner_token}"}
+    ).json())
+
+
+def test_company_complaint_can_choose_manual_destination(client: TestClient):
+    _, token = register_citizen(client)
+    response = client.post(
+        "/api/reports",
+        headers={"Authorization": f"Bearer {token}"},
+        data={
+            "description": "The internet company has ignored repeated billing complaints.",
+            "category": "Consumer & company complaints",
+            "routing_destination": "Consumer protection office",
+            "recipient_name": "Example Broadband Ltd",
+        },
+    )
+    assert response.status_code == 201
+    result = response.json()
+    assert result["routing_destination"] == "Consumer protection office"
+    assert result["recipient_name"] == "Example Broadband Ltd"
+    assert result["is_private"] is True
 
 
 def test_staff_can_change_status_and_citizens_cannot(client: TestClient):
@@ -161,7 +215,8 @@ def test_analytics_returns_live_category_and_week_data(client: TestClient):
     result = response.json()
     assert result["total_reports"] >= 0
     assert result["open_reports"] + result["resolved_reports"] == result["total_reports"]
-    assert len(result["by_category"]) == 6
+    assert len(result["by_category"]) == len(CATEGORIES)
+    assert isinstance(result["by_destination"], list)
     assert len(result["last_seven_days"]) == 7
 
 
@@ -213,6 +268,54 @@ def test_startup_removes_only_sample_rows_and_preserves_submitted_reports():
         assert db.scalar(select(User.id).where(User.email.in_((
             "citizen@civicai.demo", "admin@civicai.demo", "worker@civicai.demo"
         )))) is None
+    migration_engine.dispose()
+
+
+def test_sqlite_upgrade_preserves_old_reports_and_makes_location_optional():
+    migration_engine = create_engine("sqlite://")
+    with migration_engine.begin() as connection:
+        connection.exec_driver_sql("""
+            CREATE TABLE reports (
+                id INTEGER PRIMARY KEY,
+                title VARCHAR(140) NOT NULL,
+                description TEXT NOT NULL,
+                category VARCHAR(40) NOT NULL,
+                status VARCHAR(30) NOT NULL,
+                severity INTEGER NOT NULL,
+                latitude FLOAT NOT NULL,
+                longitude FLOAT NOT NULL,
+                address VARCHAR(255) NOT NULL,
+                image_url VARCHAR(500),
+                ai_summary TEXT NOT NULL,
+                ai_labels JSON NOT NULL,
+                ai_provider VARCHAR(80) NOT NULL,
+                is_duplicate BOOLEAN NOT NULL,
+                duplicate_of_id INTEGER,
+                upvote_count INTEGER NOT NULL,
+                created_by_id INTEGER NOT NULL,
+                assigned_worker_id INTEGER,
+                created_at DATETIME NOT NULL,
+                updated_at DATETIME NOT NULL,
+                resolved_at DATETIME
+            )
+        """)
+        connection.exec_driver_sql("CREATE INDEX ix_reports_status ON reports (status)")
+        connection.exec_driver_sql("""
+            INSERT INTO reports VALUES (
+                1, 'Old report', 'Existing report text', 'Roads', 'reported', 2,
+                12.5, 77.5, 'Old address', NULL, '', '[]', 'Rule-based fallback',
+                0, NULL, 0, 1, NULL, '2026-12-01 10:00:00', '2026-12-01 10:00:00', NULL
+            )
+        """)
+
+    _migrate_existing_report_schema(migration_engine)
+    columns = {column["name"]: column for column in inspect(migration_engine).get_columns("reports")}
+    assert columns["latitude"]["nullable"] is True
+    assert columns["longitude"]["nullable"] is True
+    assert {"routing_destination", "recipient_name", "is_private"}.issubset(columns)
+    with migration_engine.connect() as connection:
+        old = connection.exec_driver_sql("SELECT title, description, latitude FROM reports WHERE id = 1").one()
+    assert old == ("Old report", "Existing report text", 12.5)
     migration_engine.dispose()
 
 

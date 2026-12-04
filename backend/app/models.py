@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, JSON, String, Text, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .database import Base
@@ -30,9 +30,18 @@ class Report(Base):
     category: Mapped[str] = mapped_column(String(40), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False, default="reported", index=True)
     severity: Mapped[int] = mapped_column(Integer, nullable=False, default=2)
-    latitude: Mapped[float] = mapped_column(Float, nullable=False)
-    longitude: Mapped[float] = mapped_column(Float, nullable=False)
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     address: Mapped[str] = mapped_column(String(255), nullable=False, default="")
+    routing_destination: Mapped[str] = mapped_column(
+        String(120), nullable=False, default="", server_default=""
+    )
+    recipient_name: Mapped[str] = mapped_column(
+        String(160), nullable=False, default="", server_default=""
+    )
+    is_private: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=false()
+    )
     image_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
     ai_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
     ai_labels: Mapped[list] = mapped_column(JSON, nullable=False, default=list)

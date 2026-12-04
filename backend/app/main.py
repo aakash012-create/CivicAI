@@ -1,5 +1,6 @@
 import math
 import logging
+import mimetypes
 import re
 import secrets
 from contextlib import asynccontextmanager
@@ -10,16 +11,17 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from sqlalchemy import delete, desc, select, update
+from fastapi.responses import FileResponse, RedirectResponse
+from sqlalchemy import MetaData, delete, desc, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from .ai import CATEGORIES, analyze_report
+from .ai import analyze_report
 from .auth import create_access_token, get_current_user, hash_password, require_admin, require_staff, verify_password
 from .config import CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, UPLOAD_DIR, YOLO_MODEL_PATH
 from .database import Base, SessionLocal, engine, get_db
 from .models import Report, User, utc_now
+from .routing import AUTO_DESTINATION, CATEGORIES, PRIVATE_CATEGORIES, ROUTING_DESTINATIONS, suggested_destination
 from .schemas import AiStatus, AnalyticsOut, ChartItem, CitizenRegistration, LoginRequest, PasswordChange, ReportOut, StatusUpdate, TokenResponse, UserOut, WorkerCreate
 from .storage import remote_storage_enabled, upload_to_supabase
 
@@ -27,6 +29,7 @@ from .storage import remote_storage_enabled, upload_to_supabase
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     Base.metadata.create_all(bind=engine)
+    _migrate_existing_report_schema()
     with SessionLocal() as db:
         _initialize_database(db)
     yield
@@ -46,7 +49,63 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/uploads", StaticFiles(directory=str(UPLOAD_DIR)), name="uploads")
+
+
+def _migrate_existing_report_schema(database_engine=engine) -> None:
+    """Add routing fields and allow reports without a physical location, preserving old rows."""
+    inspector = inspect(database_engine)
+    if "reports" not in inspector.get_table_names():
+        return
+    column_info = {column["name"]: column for column in inspector.get_columns("reports")}
+    needs_location_migration = not column_info["latitude"].get("nullable", True) or not column_info["longitude"].get("nullable", True)
+    missing_routing = {"routing_destination", "recipient_name", "is_private"} - column_info.keys()
+    if not needs_location_migration and not missing_routing:
+        return
+
+    if database_engine.dialect.name == "postgresql":
+        with database_engine.begin() as connection:
+            if "routing_destination" in missing_routing:
+                connection.execute(text("ALTER TABLE reports ADD COLUMN routing_destination VARCHAR(120) NOT NULL DEFAULT ''"))
+            if "recipient_name" in missing_routing:
+                connection.execute(text("ALTER TABLE reports ADD COLUMN recipient_name VARCHAR(160) NOT NULL DEFAULT ''"))
+            if "is_private" in missing_routing:
+                connection.execute(text("ALTER TABLE reports ADD COLUMN is_private BOOLEAN NOT NULL DEFAULT FALSE"))
+            if needs_location_migration:
+                connection.execute(text("ALTER TABLE reports ALTER COLUMN latitude DROP NOT NULL"))
+                connection.execute(text("ALTER TABLE reports ALTER COLUMN longitude DROP NOT NULL"))
+        return
+
+    if database_engine.dialect.name != "sqlite":
+        raise RuntimeError(f"Report schema migration is not configured for {database_engine.dialect.name}")
+
+    # SQLite cannot drop NOT NULL in place. Rebuild the table from SQLAlchemy metadata,
+    # copy all existing columns, then restore the original indexes.
+    source_table = Report.__table__
+    migration_metadata = MetaData()
+    User.__table__.to_metadata(migration_metadata)
+    source_table.to_metadata(migration_metadata)
+    rebuilt = source_table.to_metadata(migration_metadata, name="reports_rebuild")
+    rebuilt.c.latitude.nullable = True
+    rebuilt.c.longitude.nullable = True
+    for index in list(rebuilt.indexes):
+        rebuilt.indexes.remove(index)
+
+    with database_engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+        connection.commit()
+        with connection.begin():
+            rebuilt.create(connection)
+            old_columns = set(column_info)
+            copy_columns = [column.name for column in source_table.columns if column.name in old_columns]
+            names = ", ".join(f'"{name}"' for name in copy_columns)
+            connection.exec_driver_sql(
+                f'INSERT INTO "reports_rebuild" ({names}) SELECT {names} FROM "reports"'
+            )
+            connection.exec_driver_sql('DROP TABLE "reports"')
+            connection.exec_driver_sql('ALTER TABLE "reports_rebuild" RENAME TO "reports"')
+            for index in source_table.indexes:
+                index.create(connection, checkfirst=True)
+        connection.exec_driver_sql("PRAGMA foreign_keys=ON")
 
 
 def _initialize_database(db: Session) -> None:
@@ -84,6 +143,9 @@ def _initialize_database(db: Session) -> None:
         .values(duplicate_of_id=None)
     )
     db.execute(delete(Report).where(Report.ai_provider == "Sample data"))
+    for report in db.scalars(select(Report)).all():
+        if not report.routing_destination:
+            report.routing_destination = suggested_destination(report.category)
     if demo_ids:
         db.execute(
             update(Report).where(Report.created_by_id.in_(demo_ids)).values(created_by_id=admin.id)
@@ -198,8 +260,15 @@ def list_reports(
     if search.strip():
         needle = f"%{search.strip()}%"
         statement = statement.where(
-            Report.title.ilike(needle) | Report.description.ilike(needle) | Report.address.ilike(needle)
+            Report.title.ilike(needle)
+            | Report.description.ilike(needle)
+            | Report.category.ilike(needle)
+            | Report.address.ilike(needle)
+            | Report.routing_destination.ilike(needle)
+            | Report.recipient_name.ilike(needle)
         )
+    if user.role == "citizen":
+        statement = statement.where(or_(Report.is_private.is_(False), Report.created_by_id == user.id))
     if category and category in CATEGORIES:
         statement = statement.where(Report.category == category)
     if report_status in {"reported", "under_review", "in_progress", "resolved"}:
@@ -228,15 +297,22 @@ def _title_from_description(description: str) -> str:
 async def create_report(
     description: str = Form(..., min_length=8, max_length=3000),
     category: str = Form(...),
-    latitude: float = Form(..., ge=-90, le=90),
-    longitude: float = Form(..., ge=-180, le=180),
+    latitude: float | None = Form(default=None, ge=-90, le=90),
+    longitude: float | None = Form(default=None, ge=-180, le=180),
     address: str = Form(default="", max_length=255),
+    routing_destination: str = Form(default=AUTO_DESTINATION, max_length=120),
+    recipient_name: str = Form(default="", max_length=160),
+    is_private: bool = Form(default=False),
     image: UploadFile | None = File(default=None),
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> Report:
     if category not in CATEGORIES:
         raise HTTPException(status_code=422, detail="Choose a valid report category")
+    if (latitude is None) != (longitude is None):
+        raise HTTPException(status_code=422, detail="Provide both map coordinates or leave both blank")
+    if routing_destination not in {AUTO_DESTINATION, *ROUTING_DESTINATIONS}:
+        raise HTTPException(status_code=422, detail="Choose a valid receiving office")
     image_path: str | None = None
     image_url: str | None = None
     if image and image.filename:
@@ -251,25 +327,37 @@ async def create_report(
         target = UPLOAD_DIR / name
         target.write_bytes(contents)
         image_path = str(target)
-        try:
-            image_url = upload_to_supabase(contents, f"reports/{name}", image.content_type or "application/octet-stream")
-        except HTTPException:
-            target.unlink(missing_ok=True)
-            raise
-        image_url = image_url or f"/uploads/{name}"
     analysis = analyze_report(description, category, image_path)
-    if image_path and remote_storage_enabled():
+    report_is_private = is_private or analysis["category"] in PRIVATE_CATEGORIES
+    if image_path and not report_is_private:
+        try:
+            image_url = upload_to_supabase(
+                Path(image_path).read_bytes(),
+                f"reports/{Path(image_path).name}",
+                image.content_type or "application/octet-stream",
+            )
+        except HTTPException:
+            Path(image_path).unlink(missing_ok=True)
+            raise
+    if image_path and image_url and remote_storage_enabled():
         Path(image_path).unlink(missing_ok=True)
-    recent_reports = db.scalars(select(Report).order_by(desc(Report.created_at)).limit(250)).all()
-    duplicate = next(
-        (
-            report
-            for report in recent_reports
-            if report.category == analysis["category"]
-            and _distance_meters(latitude, longitude, report.latitude, report.longitude) <= 120
-        ),
-        None,
-    )
+    elif image_path:
+        image_url = f"/uploads/{Path(image_path).name}"
+    duplicate = None
+    if latitude is not None and longitude is not None and not report_is_private:
+        recent_reports = db.scalars(select(Report).order_by(desc(Report.created_at)).limit(250)).all()
+        duplicate = next(
+            (
+                report
+                for report in recent_reports
+                if report.latitude is not None
+                and report.longitude is not None
+                and not report.is_private
+                and report.category == analysis["category"]
+                and _distance_meters(latitude, longitude, report.latitude, report.longitude) <= 120
+            ),
+            None,
+        )
     report = Report(
         title=_title_from_description(description),
         description=description.strip(),
@@ -279,6 +367,13 @@ async def create_report(
         latitude=latitude,
         longitude=longitude,
         address=address.strip(),
+        routing_destination=(
+            suggested_destination(analysis["category"])
+            if routing_destination == AUTO_DESTINATION
+            else routing_destination
+        ),
+        recipient_name=recipient_name.strip(),
+        is_private=report_is_private,
         image_url=image_url,
         ai_summary=analysis["summary"],
         ai_labels=analysis["labels"],
@@ -302,7 +397,28 @@ def get_report(
     report = db.get(Report, report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found")
+    if report.is_private and user.role == "citizen" and report.created_by_id != user.id:
+        raise HTTPException(status_code=404, detail="Report not found")
     return report
+
+
+@app.get("/api/reports/{report_id}/image")
+def get_report_image(
+    report_id: int,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    report = db.get(Report, report_id)
+    if report is None or not report.image_url:
+        raise HTTPException(status_code=404, detail="Report image not found")
+    if report.is_private and user.role == "citizen" and report.created_by_id != user.id:
+        raise HTTPException(status_code=404, detail="Report image not found")
+    if report.image_url.startswith(("https://", "http://")):
+        return RedirectResponse(report.image_url)
+    image_path = UPLOAD_DIR / Path(report.image_url).name
+    if not image_path.is_file():
+        raise HTTPException(status_code=404, detail="Report image not found")
+    return FileResponse(image_path, media_type=mimetypes.guess_type(image_path.name)[0] or "application/octet-stream")
 
 
 @app.patch("/api/reports/{report_id}/status", response_model=ReportOut)
@@ -343,7 +459,7 @@ def analytics(
         if report.resolved_at is not None and report.created_at is not None
     ]
     category_counts = Counter(report.category for report in reports)
-    categories = ["Roads", "Waste", "Street lighting", "Water", "Public safety", "Other"]
+    destination_counts = Counter(report.routing_destination for report in reports if report.routing_destination)
     week_start = (utc_now() - timedelta(days=6)).date()
     day_counts = Counter(
         report.created_at.date().isoformat()
@@ -357,6 +473,10 @@ def analytics(
         resolved_reports=len(resolved),
         resolution_rate=round(len(resolved) / total * 100, 1) if total else 0,
         average_resolution_hours=round(sum(durations) / len(durations), 1) if durations else None,
-        by_category=[ChartItem(label=category, value=category_counts.get(category, 0)) for category in categories],
+        by_category=[ChartItem(label=category, value=category_counts.get(category, 0)) for category in CATEGORIES],
+        by_destination=[
+            ChartItem(label=label, value=count)
+            for label, count in destination_counts.most_common(8)
+        ],
         last_seven_days=[ChartItem(label=day.strftime("%a"), value=day_counts.get(day.isoformat(), 0)) for day in days],
     )

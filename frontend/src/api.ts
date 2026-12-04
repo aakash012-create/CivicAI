@@ -46,6 +46,13 @@ export const getReports = (token: string, search = '', status = '') => {
   if (status) query.set('status', status)
   return request<Report[]>(`/reports?${query.toString()}`, token)
 }
+export async function getReportImage(token: string, reportId: number): Promise<Blob> {
+  const response = await fetch(`${API_ROOT}/reports/${reportId}/image`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  if (!response.ok) throw new Error(`Could not load report photo (${response.status})`)
+  return response.blob()
+}
 export const getAnalytics = (token: string) => request<Analytics>('/analytics', token)
 export const getAiStatus = (token: string) => request<AiStatus>('/ai/status', token)
 export const getWorkers = (token: string) => request<User[]>('/admin/workers', token)
@@ -60,17 +67,25 @@ export async function createWorker(token: string, fields: { name: string; email:
 export async function submitReport(token: string, fields: {
   description: string
   category: string
-  latitude: number
-  longitude: number
+  latitude: number | null
+  longitude: number | null
   address: string
+  routing_destination: string
+  recipient_name: string
+  is_private: boolean
   image?: File | null
 }) {
   const form = new FormData()
   form.set('description', fields.description)
   form.set('category', fields.category)
-  form.set('latitude', String(fields.latitude))
-  form.set('longitude', String(fields.longitude))
+  if (fields.latitude !== null && fields.longitude !== null) {
+    form.set('latitude', String(fields.latitude))
+    form.set('longitude', String(fields.longitude))
+  }
   form.set('address', fields.address)
+  form.set('routing_destination', fields.routing_destination)
+  form.set('recipient_name', fields.recipient_name)
+  form.set('is_private', String(fields.is_private))
   if (fields.image) form.set('image', fields.image)
   return request<Report>('/reports', token, { method: 'POST', body: form })
 }

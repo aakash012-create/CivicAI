@@ -2,9 +2,15 @@ import { useState } from 'react'
 import { Camera, Crosshair, ImagePlus, LoaderCircle, MapPin, X } from 'lucide-react'
 import MapPanel from './MapPanel'
 import { submitReport } from '../api'
-import type { Report } from '../types'
-
-const categories = ['Roads', 'Waste', 'Street lighting', 'Water', 'Public safety', 'Other']
+import {
+  AUTO_DESTINATION,
+  DEFAULT_DESTINATION_BY_CATEGORY,
+  ISSUE_CATEGORIES,
+  LOCATION_OPTIONAL_CATEGORIES,
+  ROUTING_DESTINATIONS,
+  PRIVATE_CATEGORIES,
+} from '../types'
+import type { Category, Report } from '../types'
 
 interface ReportModalProps {
   token: string
@@ -14,9 +20,13 @@ interface ReportModalProps {
 
 export default function ReportModal({ token, onClose, onCreated }: ReportModalProps) {
   const [category, setCategory] = useState('Roads')
+  const [routingDestination, setRoutingDestination] = useState(AUTO_DESTINATION)
+  const [recipientName, setRecipientName] = useState('')
   const [description, setDescription] = useState('')
   const [address, setAddress] = useState('')
   const [pin, setPin] = useState<[number, number] | null>(null)
+  const [locationEnabled, setLocationEnabled] = useState(true)
+  const [isPrivate, setIsPrivate] = useState(false)
   const [image, setImage] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -36,7 +46,7 @@ export default function ReportModal({ token, onClose, onCreated }: ReportModalPr
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!pin) {
+    if (locationEnabled && !pin) {
       setError('Add a location with GPS or a map pin before submitting.')
       return
     }
@@ -46,9 +56,12 @@ export default function ReportModal({ token, onClose, onCreated }: ReportModalPr
       const report = await submitReport(token, {
         description,
         category,
-        latitude: pin[0],
-        longitude: pin[1],
+        latitude: locationEnabled ? pin?.[0] ?? null : null,
+        longitude: locationEnabled ? pin?.[1] ?? null : null,
         address,
+        routing_destination: routingDestination,
+        recipient_name: recipientName,
+        is_private: isPrivate || PRIVATE_CATEGORIES.includes(category as Category),
         image,
       })
       onCreated(report)
@@ -74,17 +87,42 @@ export default function ReportModal({ token, onClose, onCreated }: ReportModalPr
             <div className="space-y-4">
               <label className="block text-sm font-semibold text-slate-700">
                 Issue type
-                <select value={category} onChange={(event) => setCategory(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100">
-                  {categories.map((item) => <option key={item}>{item}</option>)}
+                <select value={category} onChange={(event) => {
+                  const selected = event.target.value as Category
+                  setCategory(selected)
+                  setRoutingDestination(AUTO_DESTINATION)
+                  setLocationEnabled(!LOCATION_OPTIONAL_CATEGORIES.includes(selected))
+                  setIsPrivate(PRIVATE_CATEGORIES.includes(selected))
+                  setPin(null)
+                }} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100">
+                  {ISSUE_CATEGORIES.map((item) => <option key={item}>{item}</option>)}
                 </select>
+              </label>
+              <div className="rounded-xl border border-green-100 bg-[#f5f8f2] p-3.5">
+                <label className="block text-sm font-semibold text-slate-700">
+                  Suggested receiving office
+                  <select value={routingDestination} onChange={(event) => setRoutingDestination(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100">
+                    <option value={AUTO_DESTINATION}>Automatic: {DEFAULT_DESTINATION_BY_CATEGORY[category as Category]}</option>
+                    {ROUTING_DESTINATIONS.map((item) => <option key={item} value={item}>{item}</option>)}
+                  </select>
+                </label>
+                <label className="mt-3 block text-xs font-medium text-slate-600">
+                  Specific office, agency, or company <span className="font-normal text-slate-400">(optional)</span>
+                  <input value={recipientName} onChange={(event) => setRecipientName(event.target.value)} maxLength={160} placeholder="For example, your internet provider" className="mt-1.5 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-normal outline-none focus:border-leaf" />
+                </label>
+                <p className="mt-2 text-[11px] leading-5 text-slate-500">This records a suggested destination in CivicAI. It does not file the complaint with that office.</p>
+              </div>
+              <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-xs text-slate-600">
+                <input type="checkbox" className="mt-0.5" checked={isPrivate || PRIVATE_CATEGORIES.includes(category as Category)} disabled={PRIVATE_CATEGORIES.includes(category as Category)} onChange={(event) => setIsPrivate(event.target.checked)} />
+                <span><span className="font-semibold text-slate-700">Keep this report private</span><span className="mt-1 block leading-5">Only you and CivicAI staff can view it. This is automatic for sensitive issue types.</span></span>
               </label>
               <label className="block text-sm font-semibold text-slate-700">
                 What did you notice?
                 <textarea required minLength={8} maxLength={3000} rows={5} value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Describe what happened and any detail that could help the team find it..." className="mt-2 block w-full resize-y rounded-xl border border-slate-200 px-3.5 py-3 text-sm font-normal leading-6 outline-none transition placeholder:text-slate-400 focus:border-leaf focus:ring-4 focus:ring-green-100" />
               </label>
               <label className="block text-sm font-semibold text-slate-700">
-                Nearby address <span className="font-normal text-slate-400">(optional)</span>
-                <input value={address} onChange={(event) => setAddress(event.target.value)} maxLength={255} placeholder="Street, landmark, or building" className="mt-2 block w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm font-normal outline-none transition placeholder:text-slate-400 focus:border-leaf focus:ring-4 focus:ring-green-100" />
+                Address or service reference <span className="font-normal text-slate-400">(optional)</span>
+                <input value={address} onChange={(event) => setAddress(event.target.value)} maxLength={255} placeholder="Street, service name, or office (no passwords/OTPs)" className="mt-2 block w-full rounded-xl border border-slate-200 px-3.5 py-3 text-sm font-normal outline-none transition placeholder:text-slate-400 focus:border-leaf focus:ring-4 focus:ring-green-100" />
               </label>
               <div>
                 <div className="mb-2 text-sm font-semibold text-slate-700">Add a photo <span className="font-normal text-slate-400">(optional)</span></div>
@@ -97,19 +135,22 @@ export default function ReportModal({ token, onClose, onCreated }: ReportModalPr
                   <Camera size={18} className="text-slate-400" />
                   <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(event) => setImage(event.target.files?.[0] || null)} />
                 </label>
-                <p className="mt-2 text-xs leading-5 text-slate-500">When Gemini is configured, your report text and attached photo are sent to Google for AI triage.</p>
+                <p className="mt-2 text-xs leading-5 text-slate-500">When Gemini is configured, your report text and attached photo are sent to Google for AI triage. Do not include passwords, one-time codes, bank details, or urgent emergency information.</p>
               </div>
             </div>
             <div>
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <div className="text-sm font-semibold text-slate-700">Where is it?</div>
-                <button type="button" onClick={useGps} className="inline-flex items-center gap-1.5 rounded-lg border border-green-200 bg-green-50 px-2.5 py-1.5 text-xs font-semibold text-leaf transition hover:bg-green-100"><Crosshair size={14} /> Use my location</button>
-              </div>
-              <MapPanel reports={[]} pickable selectedPin={pin} center={pin} zoom={pin ? 15 : undefined} onPick={setPin} className="h-[300px] border border-slate-200 sm:h-[350px]" />
-              <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
-                <MapPin size={14} className={pin ? 'text-leaf' : 'text-slate-400'} />
-                {pin ? `${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}` : 'Choose a map pin or use GPS'}
-              </div>
+              {LOCATION_OPTIONAL_CATEGORIES.includes(category as Category) && <label className="mb-3 flex items-center gap-2 text-xs font-medium text-slate-600"><input type="checkbox" checked={locationEnabled} onChange={(event) => { setLocationEnabled(event.target.checked); setPin(null) }} />This issue has a physical location</label>}
+              {locationEnabled ? <>
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="text-sm font-semibold text-slate-700">Where is it?</div>
+                  <button type="button" onClick={useGps} className="inline-flex items-center gap-1.5 rounded-lg border border-green-200 bg-green-50 px-2.5 py-1.5 text-xs font-semibold text-leaf transition hover:bg-green-100"><Crosshair size={14} /> Use my location</button>
+                </div>
+                <MapPanel reports={[]} pickable selectedPin={pin} center={pin} zoom={pin ? 15 : undefined} onPick={setPin} className="h-[300px] border border-slate-200 sm:h-[350px]" />
+                <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
+                  <MapPin size={14} className={pin ? 'text-leaf' : 'text-slate-400'} />
+                  {pin ? `${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}` : 'Choose a map pin or use GPS'}
+                </div>
+              </> : <div className="grid min-h-[180px] place-items-center rounded-2xl border border-dashed border-slate-200 bg-slate-50 p-5 text-center text-sm text-slate-500">No map location needed. You can identify the service, department, or company instead.</div>}
             </div>
           </div>
           {error && <div role="alert" className="mt-4 rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
