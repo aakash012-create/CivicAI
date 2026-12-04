@@ -25,6 +25,7 @@ import {
   X,
 } from 'lucide-react'
 import { changePassword, createWorker, getAiStatus, getAnalytics, getMe, getReports, getWorkers, login, registerCitizen, updateStatus } from './api'
+import RenderErrorBoundary from './components/RenderErrorBoundary'
 const MapPanel = lazy(() => import('./components/MapPanel'))
 const ReportModal = lazy(() => import('./components/ReportModal'))
 const ReportDetailModal = lazy(() => import('./components/ReportDetailModal'))
@@ -261,7 +262,7 @@ function App() {
         </div>
       </main>
 
-      {reportModal && token && <Suspense fallback={<ModalLoading />}><ReportModal token={token} onClose={() => setReportModal(false)} onCreated={onReportCreated} /></Suspense>}
+      {reportModal && token && <RenderErrorBoundary context="report form" fallback={<div role="alert" className="fixed inset-0 z-[1200] grid place-items-center bg-[#14251c]/65 p-4"><section className="w-full max-w-md rounded-2xl bg-white p-6 text-center shadow-2xl"><h2 className="text-lg font-semibold text-ink">The report form could not open</h2><p className="mt-2 text-sm leading-6 text-slate-600">The rest of CivicAI is still available. Close this message and try again. If it repeats, refresh the page and share the browser console error with your administrator.</p><button onClick={() => setReportModal(false)} className="mt-5 rounded-xl bg-leaf px-5 py-2.5 text-sm font-semibold text-white">Close</button></section></div>}><Suspense fallback={<ModalLoading />}><ReportModal token={token} onClose={() => setReportModal(false)} onCreated={onReportCreated} /></Suspense></RenderErrorBoundary>}
       {passwordModal && token && <PasswordModal token={token} onClose={() => setPasswordModal(false)} onChanged={() => { setPasswordModal(false); setToast('Password updated.') }} />}
       {toast && <div role="status" className="fixed bottom-5 right-4 z-[1300] flex max-w-[calc(100vw-2rem)] items-center gap-2 rounded-xl bg-[#1d3d2e] px-4 py-3 text-sm font-medium text-white shadow-xl sm:right-7"><CircleCheck size={17} className="shrink-0 text-[#c9ed73]" />{toast}<button onClick={() => setToast('')} className="ml-2 rounded p-1 text-white/60 hover:text-white" aria-label="Dismiss"><X size={15} /></button></div>}
     </div>

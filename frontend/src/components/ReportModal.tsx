@@ -1,7 +1,7 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Camera, Crosshair, ImagePlus, LoaderCircle, MapPin, X } from 'lucide-react'
-import MapPanel from './MapPanel'
 import { submitReport } from '../api'
+import RenderErrorBoundary from './RenderErrorBoundary'
 import {
   AUTO_DESTINATION,
   DEFAULT_DESTINATION_BY_CATEGORY,
@@ -11,6 +11,8 @@ import {
   PRIVATE_CATEGORIES,
 } from '../types'
 import type { Category, Report } from '../types'
+
+const MapPanel = lazy(() => import('./MapPanel'))
 
 interface ReportModalProps {
   token: string
@@ -25,11 +27,31 @@ export default function ReportModal({ token, onClose, onCreated }: ReportModalPr
   const [description, setDescription] = useState('')
   const [address, setAddress] = useState('')
   const [pin, setPin] = useState<[number, number] | null>(null)
+  const [manualLatitude, setManualLatitude] = useState('')
+  const [manualLongitude, setManualLongitude] = useState('')
   const [locationEnabled, setLocationEnabled] = useState(true)
   const [isPrivate, setIsPrivate] = useState(false)
   const [image, setImage] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  function updateManualLocation(latitude: string, longitude: string) {
+    setManualLatitude(latitude)
+    setManualLongitude(longitude)
+    if (!latitude.trim() || !longitude.trim()) {
+      setPin(null)
+      return
+    }
+    const lat = Number(latitude)
+    const lng = Number(longitude)
+    setPin(Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 ? [lat, lng] : null)
+  }
+
+  function choosePin(point: [number, number]) {
+    setPin(point)
+    setManualLatitude(String(point[0]))
+    setManualLongitude(String(point[1]))
+  }
 
   function useGps() {
     setError('')
@@ -38,7 +60,7 @@ export default function ReportModal({ token, onClose, onCreated }: ReportModalPr
       return
     }
     navigator.geolocation.getCurrentPosition(
-      (position) => setPin([position.coords.latitude, position.coords.longitude]),
+      (position) => choosePin([position.coords.latitude, position.coords.longitude]),
       () => setError('Could not get your location. Allow location access or choose a map pin.'),
       { enableHighAccuracy: true, timeout: 10000 },
     )
@@ -94,6 +116,8 @@ export default function ReportModal({ token, onClose, onCreated }: ReportModalPr
                   setLocationEnabled(!LOCATION_OPTIONAL_CATEGORIES.includes(selected))
                   setIsPrivate(PRIVATE_CATEGORIES.includes(selected))
                   setPin(null)
+                  setManualLatitude('')
+                  setManualLongitude('')
                 }} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100">
                   {ISSUE_CATEGORIES.map((item) => <option key={item}>{item}</option>)}
                 </select>
@@ -145,7 +169,11 @@ export default function ReportModal({ token, onClose, onCreated }: ReportModalPr
                   <div className="text-sm font-semibold text-slate-700">Where is it?</div>
                   <button type="button" onClick={useGps} className="inline-flex items-center gap-1.5 rounded-lg border border-green-200 bg-green-50 px-2.5 py-1.5 text-xs font-semibold text-leaf transition hover:bg-green-100"><Crosshair size={14} /> Use my location</button>
                 </div>
-                <MapPanel reports={[]} pickable selectedPin={pin} center={pin} zoom={pin ? 15 : undefined} onPick={setPin} className="h-[300px] border border-slate-200 sm:h-[350px]" />
+                <RenderErrorBoundary context="location map" fallback={<div role="alert" className="grid min-h-[300px] place-items-center rounded-2xl border border-amber-200 bg-amber-50 p-5 sm:min-h-[350px]"><div className="w-full max-w-sm"><div className="text-sm font-semibold text-amber-900">The map could not load</div><p className="mt-1 text-xs leading-5 text-amber-800">Use GPS above or enter coordinates manually. The rest of the report form is still available.</p><div className="mt-3 grid grid-cols-2 gap-2"><label className="text-xs font-medium text-slate-600">Latitude<input type="number" min="-90" max="90" step="any" value={manualLatitude} onChange={(event) => updateManualLocation(event.target.value, manualLongitude)} className="mt-1 block w-full rounded-lg border border-amber-200 bg-white px-2.5 py-2 text-sm" /></label><label className="text-xs font-medium text-slate-600">Longitude<input type="number" min="-180" max="180" step="any" value={manualLongitude} onChange={(event) => updateManualLocation(manualLatitude, event.target.value)} className="mt-1 block w-full rounded-lg border border-amber-200 bg-white px-2.5 py-2 text-sm" /></label></div></div></div>}>
+                  <Suspense fallback={<div className="grid h-[300px] place-items-center rounded-2xl border border-slate-200 bg-slate-50 text-sm text-slate-500 sm:h-[350px]"><LoaderCircle size={18} className="mr-2 animate-spin" />Loading the map…</div>}>
+                    <MapPanel reports={[]} pickable selectedPin={pin} center={pin} zoom={pin ? 15 : undefined} onPick={choosePin} className="h-[300px] border border-slate-200 sm:h-[350px]" />
+                  </Suspense>
+                </RenderErrorBoundary>
                 <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
                   <MapPin size={14} className={pin ? 'text-leaf' : 'text-slate-400'} />
                   {pin ? `${pin[0].toFixed(5)}, ${pin[1].toFixed(5)}` : 'Choose a map pin or use GPS'}
