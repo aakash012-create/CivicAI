@@ -25,6 +25,7 @@ from fastapi.testclient import TestClient
 from app.database import Base
 from app.main import app, _initialize_database, _migrate_existing_report_schema
 from app import ai
+from app import storage
 from app.models import Report, User, utc_now
 from app.routing import CATEGORIES
 
@@ -143,6 +144,75 @@ def test_multi_issue_routing_supports_private_locationless_cyber_reports(client:
     assert any(item["id"] == report["id"] for item in client.get(
         "/api/reports", headers={"Authorization": f"Bearer {owner_token}"}
     ).json())
+
+
+def test_private_report_photo_uses_authenticated_supabase_storage(client: TestClient, monkeypatch):
+    _, owner_token = register_citizen(client)
+    image_bytes = b"\x89PNG\r\n\x1a\nprivate evidence"
+    requests = []
+
+    class FakeHeaders:
+        def get_content_type(self):
+            return "image/png"
+
+    class FakeResponse:
+        headers = FakeHeaders()
+
+        def __init__(self, body=b""):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+        def read(self):
+            return self.body
+
+    def fake_urlopen(request, timeout):
+        requests.append(request)
+        if request.get_method() == "POST":
+            return FakeResponse()
+        return FakeResponse(image_bytes)
+
+    monkeypatch.setattr(storage, "SUPABASE_URL", "https://civicai-tests.supabase.co")
+    monkeypatch.setattr(storage, "SUPABASE_SERVICE_ROLE_KEY", "test-service-role-secret")
+    monkeypatch.setattr(storage.urllib.request, "urlopen", fake_urlopen)
+
+    response = client.post(
+        "/api/reports",
+        headers={"Authorization": f"Bearer {owner_token}"},
+        data={
+            "description": "Someone sent me a fake bank link and tried to steal my money.",
+            "category": "Cybercrime / Online fraud",
+        },
+        files={"image": ("evidence.png", image_bytes, "image/png")},
+    )
+    assert response.status_code == 201
+    report = response.json()
+    assert report["is_private"] is True
+    assert report["image_url"].startswith("supabase://civicai-tests/reports/")
+    assert "/public/" not in report["image_url"]
+    assert len(requests) == 1
+    assert requests[0].get_method() == "POST"
+    assert requests[0].get_header("Authorization") == "Bearer test-service-role-secret"
+
+    image_response = client.get(
+        f"/api/reports/{report['id']}/image",
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert image_response.status_code == 200
+    assert image_response.content == image_bytes
+    assert image_response.headers["cache-control"] == "no-store"
+    assert requests[-1].get_method() == "GET"
+
+    _, other_token = register_citizen(client)
+    denied = client.get(
+        f"/api/reports/{report['id']}/image",
+        headers={"Authorization": f"Bearer {other_token}"},
+    )
+    assert denied.status_code == 404
 
 
 def test_company_complaint_can_choose_manual_destination(client: TestClient):

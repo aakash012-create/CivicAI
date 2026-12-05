@@ -11,19 +11,19 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, Response
 from sqlalchemy import MetaData, delete, desc, inspect, or_, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .ai import analyze_report
 from .auth import create_access_token, get_current_user, hash_password, require_admin, require_staff, verify_password
-from .config import CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, UPLOAD_DIR, YOLO_MODEL_PATH
+from .config import CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, REQUIRE_REMOTE_IMAGE_STORAGE, UPLOAD_DIR, YOLO_MODEL_PATH
 from .database import Base, SessionLocal, engine, get_db
 from .models import Report, User, utc_now
 from .routing import AUTO_DESTINATION, CATEGORIES, PRIVATE_CATEGORIES, ROUTING_DESTINATIONS, suggested_destination
 from .schemas import AiStatus, AnalyticsOut, ChartItem, CitizenRegistration, LoginRequest, PasswordChange, ReportOut, StatusUpdate, TokenResponse, UserOut, WorkerCreate
-from .storage import remote_storage_enabled, upload_to_supabase
+from .storage import download_from_supabase, remote_storage_enabled, upload_to_supabase
 
 
 @asynccontextmanager
@@ -320,6 +320,8 @@ async def create_report(
         suffix = allowed_types.get(image.content_type or "")
         if suffix is None:
             raise HTTPException(status_code=415, detail="Upload a JPG, PNG, or WebP image")
+        if REQUIRE_REMOTE_IMAGE_STORAGE and not remote_storage_enabled():
+            raise HTTPException(status_code=503, detail="Persistent image storage is not configured")
         contents = await image.read(8 * 1024 * 1024 + 1)
         if len(contents) > 8 * 1024 * 1024:
             raise HTTPException(status_code=413, detail="Images must be 8 MB or smaller")
@@ -329,7 +331,7 @@ async def create_report(
         image_path = str(target)
     analysis = analyze_report(description, category, image_path)
     report_is_private = is_private or analysis["category"] in PRIVATE_CATEGORIES
-    if image_path and not report_is_private:
+    if image_path:
         try:
             image_url = upload_to_supabase(
                 Path(image_path).read_bytes(),
@@ -413,6 +415,16 @@ def get_report_image(
         raise HTTPException(status_code=404, detail="Report image not found")
     if report.is_private and user.role == "citizen" and report.created_by_id != user.id:
         raise HTTPException(status_code=404, detail="Report image not found")
+    if report.image_url.startswith("supabase://"):
+        stored_image = download_from_supabase(report.image_url)
+        if stored_image is None:
+            raise HTTPException(status_code=404, detail="Report image not found")
+        contents, content_type = stored_image
+        return Response(
+            content=contents,
+            media_type=content_type,
+            headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+        )
     if report.image_url.startswith(("https://", "http://")):
         return RedirectResponse(report.image_url)
     image_path = UPLOAD_DIR / Path(report.image_url).name

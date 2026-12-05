@@ -37,7 +37,7 @@ Signed-in users can change their password from the key icon in the top bar.
 
 Citizen registration currently does not send email verification or password reset emails. Configure an email provider and account recovery flow before opening a public service to unrestricted sign-ups.
 
-Cybercrime, government-service, health, consumer/company, employment, and women/child-safety reports are private to their reporter and signed-in CivicAI staff. Their photos stay in local upload storage even when public-report Supabase storage is configured. Private reports are not visible to other citizens. Do not submit passwords, one-time codes, card details, or information requiring emergency response.
+Cybercrime, government-service, health, consumer/company, employment, and women/child-safety reports are private to their reporter and signed-in CivicAI staff. Supabase Storage is accessed only by the backend using its server-side service key; uploaded images are returned through the authenticated CivicAI image endpoint. Private reports are not visible to other citizens. Do not submit passwords, one-time codes, card details, or information requiring emergency response.
 
 For Docker, the generated administrator email is `admin@civicai.local` unless `CIVICAI_ADMIN_EMAIL` is set. Find the generated one-time password in the API startup output or run `docker compose logs api`. Save it securely. If you set `CIVICAI_ADMIN_PASSWORD`, use that instead.
 
@@ -61,7 +61,7 @@ The default database is `backend/civicai.db`. Set `DATABASE_URL` to a PostgreSQL
 postgresql+psycopg://USER:PASSWORD@HOST:5432/DATABASE?sslmode=require
 ```
 
-Tables are created and older report tables are upgraded at API startup. No sample reports or demo accounts are seeded. Images are stored in `backend/uploads` locally; Docker keeps them in a named volume. Hosted deployments can use Supabase Postgres and Storage as described below. Images are served through an authenticated report endpoint.
+Tables are created and older report tables are upgraded at API startup. No sample reports or demo accounts are seeded. Images are stored in `backend/uploads` locally; Docker keeps them in a named volume. Hosted deployments should use Supabase Postgres and a **private** Supabase Storage bucket as described below. Images are served through an authenticated report endpoint.
 
 ## Docker Compose
 
@@ -73,17 +73,48 @@ docker compose up --build
 
 The UI is at `http://localhost:8081` by default, the API is at `http://localhost:8001`, and Compose stores PostgreSQL data in a named volume. Change `CIVICAI_WEB_PORT` or `CIVICAI_API_PORT` in the root `.env` file if either host port is already in use.
 
-## Free-tier hosted deployment
+## Free hosted deployment (Render + Supabase)
 
-The following provider limits were checked on December 2, 2026; check the linked provider pages again before deploying because free plans can change.
+The repository includes a Render Blueprint at the project root in `render.yaml`. It defines a free Render API and static frontend. Supabase supplies persistent PostgreSQL and private photo storage. This is a free hobby/hackathon deployment, not a production service: Render says its free instances are not for production use. Check the providers' [Render Free limits](https://render.com/docs/free) and [Supabase pricing/limits](https://supabase.com/pricing) before deploying.
 
-1. **Frontend:** create a Render Static Site with root directory `frontend`, build command `npm ci && npm run build`, and publish directory `dist`. Set `VITE_API_URL` to the deployed API URL plus `/api`, for example `https://civicai-api.onrender.com/api`. Render lists static sites as always free in its [pricing page](https://render.com/pricing).
-2. **API:** create a Render Web Service with root directory `backend`, build command `pip install -r requirements.txt`, and start command `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Set `DATABASE_URL`, `JWT_SECRET`, `CORS_ORIGINS` (the exact frontend origin), and any optional AI variables in the service environment.
-3. **Database and photos:** create a Supabase project and a **public** Storage bucket named `civicai-reports`. Set `DATABASE_URL` to the Supabase Postgres connection string using the `postgresql+psycopg://` SQLAlchemy driver prefix. Set `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, and `SUPABASE_STORAGE_BUCKET=civicai-reports` on the API only. The service key must stay private. The app sends photos to this bucket when these settings are present; otherwise it stores them on the API's local filesystem.
+### 1. Create Supabase resources
 
-Supabase Free currently includes 500 MB of database space, 1 GB of file storage, and pauses projects after a week of inactivity; see its [current limits](https://supabase.com/pricing). Render Free web services spin down after 15 minutes without traffic and take about a minute to wake. Their filesystem is ephemeral, so SQLite files and local uploads are lost after a restart or spin-down. CivicAI therefore needs Supabase Postgres for hosted data and Supabase Storage for persistent photos on this free setup. Render documents the [free service limits](https://render.com/docs/free).
+1. Create a Supabase project and save its database password.
+2. In **Storage**, create a bucket named `civicai-reports` and leave **Public bucket** turned off. The API uploads and retrieves files using the service-role key, so the browser never gets a public image URL or the privileged key.
+3. In **Project Settings → API**, copy the Project URL and the `service_role` key. Keep the service-role key secret; it belongs only in the Render API environment.
+4. Open **Connect** and copy the **Session pooler** URI for PostgreSQL. Render's free outbound network may not connect to Supabase's IPv6-only direct database endpoint, so use the session pooler. Replace the `postgresql://` prefix with `postgresql+psycopg://` and add `?sslmode=require` (or `&sslmode=require` if the URI already has query parameters). Preserve the username, host, port, and database supplied by Supabase, and URL-encode special characters in the password.
 
-Docker Compose runs the standalone stack locally. A public deployment still needs a stable strong `JWT_SECRET`, HTTPS, persistent storage, an email verification and account recovery provider, and an operational team responsible for reviewing reports. CivicAI stores and tracks reports in its own database; it does not deliver them to a municipal system.
+### 2. Push this repository to GitHub
+
+Commit and push the project including `render.yaml`. Never commit `.env`, `backend/.env`, database files, or service-role keys; they are excluded by `.gitignore`. The current Git remote is `https://github.com/aakash012-create/CivicAI.git`.
+
+### 3. Create the hosted services
+
+1. Sign in to Render, choose **New → Blueprint**, and connect the GitHub repository.
+2. Render reads `render.yaml` and asks for the values marked `sync: false`. Enter:
+
+   | Variable | Value |
+   | --- | --- |
+   | `DATABASE_URL` | The prepared Supabase Session pooler URI |
+   | `CIVICAI_ADMIN_EMAIL` | The email/login name you want for the first administrator |
+   | `CIVICAI_ADMIN_PASSWORD` | A new, unique password (use at least 16 characters) |
+   | `CORS_ORIGINS` | `https://civicai-web.onrender.com` |
+   | `SUPABASE_URL` | Your Supabase Project URL, such as `https://<project-ref>.supabase.co` |
+   | `SUPABASE_SERVICE_ROLE_KEY` | The Supabase `service_role` secret |
+   | `VITE_API_URL` | `https://civicai-api.onrender.com/api` |
+
+   The two `.onrender.com` values correspond to the service names in `render.yaml`. If you rename either service because its name is unavailable, enter the new exact frontend origin in `CORS_ORIGINS` and the new API URL in `VITE_API_URL`.
+3. Review the Blueprint and deploy. The API initializes its tables on startup and checks `/api/health`. The frontend build uses the API URL entered above. Sign in as the administrator with the credentials you configured; citizens can register from the sign-in page, and the administrator can create worker accounts.
+4. Check `https://civicai-api.onrender.com/api/health`; then open `https://civicai-web.onrender.com` and submit a report with a photo. The Supabase private bucket stores photos persistently, and the backend requires remote image storage in this hosted configuration so uploaded photos are not silently written to Render's temporary disk.
+
+### Free plan behavior and AI
+
+- Render Free web services sleep after 15 minutes without traffic and take roughly a minute to wake. Render's filesystem is temporary, so the Blueprint uses Supabase for both PostgreSQL and report photos. Render Free does not include persistent disks, and its free Postgres expires after 30 days.
+- Supabase Free currently lists 500 MB database space, 1 GB file storage, and project pausing after a week of inactivity. A paused project can be resumed from the Supabase dashboard; the first request after a Render sleep or Supabase pause may take longer.
+- AI credentials are optional. Without `GEMINI_API_KEY`, CivicAI still accepts reports and uses its built-in rule-based triage fallback. To use Gemini, add `GEMINI_API_KEY` to the Render API service environment. YOLO additionally needs the optional Python package and compatible model weights; no weights are included in this repository, so YOLO is not enabled by this Blueprint by default.
+- This hosted app stores and tracks reports in its own database. It does not deliver them to a municipal, police, ministerial, or company system. It also does not send email verification or password recovery messages. Review the current account and privacy requirements before opening it to public use.
+
+Docker Compose remains available for running the complete stack locally. For a public service, plan for reliable uptime, backups, account recovery, privacy review, and a staffed team responsible for reviewing reports; free hosting does not provide production guarantees.
 
 ## Tests
 

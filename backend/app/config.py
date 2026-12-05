@@ -22,6 +22,9 @@ CIVICAI_ADMIN_PASSWORD = os.getenv("CIVICAI_ADMIN_PASSWORD", "").strip()
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "").strip()
 SUPABASE_STORAGE_BUCKET = os.getenv("SUPABASE_STORAGE_BUCKET", "civicai-reports").strip()
+REQUIRE_REMOTE_IMAGE_STORAGE = os.getenv("REQUIRE_REMOTE_IMAGE_STORAGE", "false").strip().lower() in {
+    "1", "true", "yes", "on"
+}
 _yolo_path = Path(os.getenv("YOLO_MODEL_PATH", "models/civicai.pt"))
 YOLO_MODEL_PATH = _yolo_path if _yolo_path.is_absolute() else BACKEND_DIR / _yolo_path
 _upload_path = Path(os.getenv("UPLOAD_DIR", "uploads"))

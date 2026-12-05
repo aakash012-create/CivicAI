@@ -32,4 +32,33 @@ def upload_to_supabase(contents: bytes, filename: str, content_type: str) -> str
             pass
     except (urllib.error.URLError, TimeoutError) as error:
         raise HTTPException(status_code=502, detail="Image storage is unavailable; please try again") from error
-    return f"{SUPABASE_URL}/storage/v1/object/public/{bucket}/{object_name}"
+    return f"supabase://{SUPABASE_STORAGE_BUCKET}/{filename}"
+
+
+def download_from_supabase(reference: str) -> tuple[bytes, str] | None:
+    if not remote_storage_enabled():
+        raise HTTPException(status_code=503, detail="Persistent image storage is not configured")
+    if not reference.startswith("supabase://"):
+        raise HTTPException(status_code=404, detail="Report image not found")
+    bucket_name, separator, object_name = reference.removeprefix("supabase://").partition("/")
+    if not separator or bucket_name != SUPABASE_STORAGE_BUCKET or not object_name:
+        raise HTTPException(status_code=404, detail="Report image not found")
+    bucket = urllib.parse.quote(bucket_name, safe="")
+    object_path = urllib.parse.quote(object_name, safe="/")
+    request = urllib.request.Request(
+        f"{SUPABASE_URL}/storage/v1/object/{bucket}/{object_path}",
+        headers={
+            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+        },
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return response.read(), response.headers.get_content_type()
+    except urllib.error.HTTPError as error:
+        if error.code == 404:
+            return None
+        raise HTTPException(status_code=502, detail="Image storage is unavailable; please try again") from error
+    except (urllib.error.URLError, TimeoutError) as error:
+        raise HTTPException(status_code=502, detail="Image storage is unavailable; please try again") from error
