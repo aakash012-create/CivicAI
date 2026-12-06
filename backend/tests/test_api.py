@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
 
 from app.database import Base, _normalize_database_url
-from app.main import app, _initialize_database, _migrate_existing_report_schema
+from app.main import app, _initialize_database, _migrate_existing_report_schema, send_registration_code as send_real_registration_code
 from app import main as main_module
 from app import ai
 from app import storage
@@ -112,6 +112,38 @@ def test_registration_is_disabled_without_smtp(client: TestClient, monkeypatch):
     )
     assert response.status_code == 503
     assert "Email verification is not configured" in response.json()["detail"]
+
+
+def test_sendgrid_delivery_uses_https_api(monkeypatch):
+    monkeypatch.setattr(main_module, "SENDGRID_API_KEY", "test-sendgrid-key")
+    monkeypatch.setattr(main_module, "SENDGRID_FROM_EMAIL", "verified@example.test")
+    captured = {}
+
+    class FakeResponse:
+        status = 202
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def fake_urlopen(request, timeout):
+        captured["request"] = request
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(main_module.urllib.request, "urlopen", fake_urlopen)
+    send_real_registration_code("person@example.test", "123456")
+
+    request = captured["request"]
+    body = json.loads(request.data)
+    assert request.full_url == "https://api.sendgrid.com/v3/mail/send"
+    assert request.get_header("Authorization") == "Bearer test-sendgrid-key"
+    assert body["from"]["email"] == "verified@example.test"
+    assert body["personalizations"][0]["to"][0]["email"] == "person@example.test"
+    assert "123456" in body["content"][0]["value"]
+    assert captured["timeout"] == 20
 
 
 def test_citizen_registration_admin_access_and_empty_report_feed(client: TestClient):

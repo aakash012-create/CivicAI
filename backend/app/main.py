@@ -1,5 +1,6 @@
 import hashlib
 import hmac
+import json
 import math
 import logging
 import mimetypes
@@ -8,6 +9,8 @@ import secrets
 import smtplib
 import ssl
 import time
+import urllib.error
+import urllib.request
 from contextlib import asynccontextmanager
 from collections import Counter
 from datetime import timedelta
@@ -24,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from .ai import analyze_report
 from .auth import create_access_token, get_current_user, hash_password, require_admin, require_staff, verify_password
-from .config import CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, JWT_SECRET, REGISTRATION_OTP_MAX_ATTEMPTS, REGISTRATION_OTP_RESEND_SECONDS, REGISTRATION_OTP_TTL_SECONDS, REQUIRE_REMOTE_IMAGE_STORAGE, SMTP_FROM, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT, SMTP_STARTTLS, SMTP_USERNAME, SMTP_USE_SSL, UPLOAD_DIR, YOLO_MODEL_PATH
+from .config import CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, JWT_SECRET, REGISTRATION_OTP_MAX_ATTEMPTS, REGISTRATION_OTP_RESEND_SECONDS, REGISTRATION_OTP_TTL_SECONDS, REQUIRE_REMOTE_IMAGE_STORAGE, SENDGRID_API_KEY, SENDGRID_FROM_EMAIL, SMTP_FROM, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT, SMTP_STARTTLS, SMTP_USERNAME, SMTP_USE_SSL, UPLOAD_DIR, YOLO_MODEL_PATH
 from .database import Base, SessionLocal, engine, get_db
 from .models import RegistrationOTP, Report, User, utc_now
 from .routing import AUTO_DESTINATION, CATEGORIES, PRIVATE_CATEGORIES, ROUTING_DESTINATIONS, suggested_destination
@@ -177,10 +180,41 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
 
 
 def registration_email_configured() -> bool:
-    return bool(SMTP_HOST and SMTP_FROM)
+    return bool((SENDGRID_API_KEY and SENDGRID_FROM_EMAIL) or (SMTP_HOST and SMTP_FROM))
 
 
 def send_registration_code(email: str, code: str) -> None:
+    if SENDGRID_API_KEY and SENDGRID_FROM_EMAIL:
+        request = urllib.request.Request(
+            "https://api.sendgrid.com/v3/mail/send",
+            data=json.dumps({
+                "from": {"email": SENDGRID_FROM_EMAIL, "name": "CivicAI"},
+                "personalizations": [{"to": [{"email": email}]}],
+                "subject": "Your CivicAI verification code",
+                "content": [{
+                    "type": "text/plain",
+                    "value": (
+                        f"Your CivicAI registration code is {code}. It expires in "
+                        f"{max(1, REGISTRATION_OTP_TTL_SECONDS // 60)} minutes. "
+                        "If you did not request this, you can ignore this email."
+                    ),
+                }],
+            }).encode(),
+            headers={
+                "Authorization": f"Bearer {SENDGRID_API_KEY}",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20) as response:
+                if response.status != 202:
+                    raise RuntimeError(f"SendGrid returned unexpected HTTP status {response.status}")
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:1000]
+            raise RuntimeError(f"SendGrid returned HTTP {exc.code}: {detail}") from exc
+        return
+
     message = EmailMessage()
     message["Subject"] = "Your CivicAI verification code"
     message["From"] = SMTP_FROM
