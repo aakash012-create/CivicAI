@@ -22,6 +22,7 @@ import {
   ShieldCheck,
   Sparkles,
   TriangleAlert,
+  User as UserIcon,
   X,
 } from 'lucide-react'
 import { changePassword, createWorker, getAiStatus, getAnalytics, getMe, getReports, getWorkers, login, registerCitizen, updateStatus } from './api'
@@ -32,7 +33,7 @@ const ReportDetailModal = lazy(() => import('./components/ReportDetailModal'))
 const ActivityChart = lazy(() => import('./components/ActivityChart'))
 import type { AiStatus, Analytics, Report, ReportStatus, User } from './types'
 
-type View = 'overview' | 'reports' | 'map' | 'team'
+type View = 'overview' | 'reports' | 'map' | 'team' | 'profile'
 
 const statusLabels: Record<ReportStatus, string> = {
   reported: 'Reported',
@@ -161,6 +162,7 @@ function App() {
       { id: 'overview', label: 'Overview', icon: LayoutDashboard },
       { id: 'reports', label: user?.role === 'citizen' ? 'My reports' : 'All reports', icon: ClipboardList, count: reports.length },
       { id: 'map', label: user?.role === 'citizen' ? 'My report map' : 'Neighborhood map', icon: Map },
+      { id: 'profile', label: 'Profile', icon: UserIcon },
     ]
     if (user?.role === 'admin') items.push({ id: 'team', label: 'Field team', icon: HardHat })
     return items
@@ -214,8 +216,10 @@ function App() {
         </div>
         <div className="mt-4 flex items-center justify-between rounded-xl px-2 py-2">
           <div className="flex min-w-0 items-center gap-2.5">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e9efe6] text-xs font-bold text-[#356448]">{initials(user.name)}</span>
-            <div className="min-w-0"><div className="truncate text-xs font-semibold">{user.name}</div><div className="mt-0.5 text-[10px] capitalize text-slate-500">{user.role === 'admin' ? 'City admin' : user.role === 'worker' ? 'Field worker' : 'Citizen account'}</div></div>
+            <button onClick={() => setView('profile')} className="flex min-w-0 items-center gap-2.5 rounded-lg text-left hover:text-leaf" title="View profile">
+              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e9efe6] text-xs font-bold text-[#356448]">{initials(user.name)}</span>
+              <span className="min-w-0"><span className="block truncate text-xs font-semibold">{user.name}</span><span className="mt-0.5 block text-[10px] capitalize text-slate-500">{user.role === 'admin' ? 'City admin' : user.role === 'worker' ? 'Field worker' : 'Citizen account'}</span></span>
+            </button>
           </div>
           <button onClick={() => setPasswordModal(true)} title="Change password" className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><KeyRound size={16} /></button>
           <button onClick={logout} title="Sign out" className="rounded-lg p-2 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700"><LogOut size={16} /></button>
@@ -228,7 +232,7 @@ function App() {
             <button className="rounded-lg p-2 text-slate-500 lg:hidden" onClick={() => setMobileMenu((open) => !open)} aria-label="Open navigation">{mobileMenu ? <X size={20} /> : <Menu size={20} />}</button>
             <div className="lg:hidden"><Brand compact /></div>
             <div className="hidden h-8 w-px bg-slate-200 sm:block lg:hidden" />
-            <div className="hidden sm:block"><div className="text-sm font-semibold">{view === 'overview' ? 'Overview' : view === 'reports' ? (user.role === 'citizen' ? 'My reports' : 'Community reports') : view === 'map' ? (user.role === 'citizen' ? 'My report map' : 'Neighborhood map') : 'Field team'}</div><div className="mt-0.5 text-[11px] text-slate-400">CivicAI community workspace</div></div>
+            <div className="hidden sm:block"><div className="text-sm font-semibold">{view === 'overview' ? 'Overview' : view === 'reports' ? (user.role === 'citizen' ? 'My reports' : 'Community reports') : view === 'map' ? (user.role === 'citizen' ? 'My report map' : 'Neighborhood map') : view === 'team' ? 'Field team' : 'Profile'}</div><div className="mt-0.5 text-[11px] text-slate-400">CivicAI community workspace</div></div>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
             <div className="relative hidden md:block">
@@ -244,7 +248,7 @@ function App() {
 
         {mobileMenu && (
           <div className="fixed inset-x-0 top-[72px] z-30 border-b border-line bg-white p-3 shadow-lg lg:hidden">
-            <nav className="grid grid-cols-3 gap-2">
+            <nav className="grid grid-cols-2 gap-2">
               {navItems.map((item) => {
                 const Icon = item.icon
                 return <button key={item.id} onClick={() => { setView(item.id); setMobileMenu(false) }} className={`flex items-center justify-center gap-2 rounded-xl px-2 py-3 text-xs font-semibold ${view === item.id ? 'bg-[#edf5ee] text-leaf' : 'bg-slate-50 text-slate-600'}`}><Icon size={15} />{item.label}</button>
@@ -255,10 +259,11 @@ function App() {
 
         <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6 sm:py-8 lg:px-9">
           {loadError && <div role="alert" className="mb-5 flex items-center justify-between rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{loadError}</span><button onClick={() => setRefreshKey((key) => key + 1)} className="ml-3 shrink-0 font-semibold underline">Try again</button></div>}
-          {view === 'overview' && token && <Overview token={token} user={user} reports={reports} analytics={analytics} aiStatus={aiStatus} loading={loadingData} isStaff={isStaff} onViewReports={() => setView('reports')} onOpenReport={() => setReportModal(true)} onStatusChange={changeStatus} statusBusy={statusBusy} />}
+          {view === 'overview' && token && <Overview token={token} user={user} reports={reports} analytics={analytics} aiStatus={aiStatus} loading={loadingData} isStaff={isStaff} onViewReports={() => setView('reports')} onViewMap={() => setView('map')} onOpenReport={() => setReportModal(true)} onStatusChange={changeStatus} statusBusy={statusBusy} />}
           {view === 'reports' && token && <ReportsView token={token} reports={reports} loading={loadingData} isStaff={isStaff} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onStatusChange={changeStatus} statusBusy={statusBusy} />}
           {view === 'map' && <MapView reports={reports} loading={loadingData} isStaff={isStaff} onViewReports={() => setView('reports')} />}
           {view === 'team' && user.role === 'admin' && token && <TeamView token={token} />}
+          {view === 'profile' && <ProfileView user={user} onChangePassword={() => setPasswordModal(true)} />}
         </div>
       </main>
 
@@ -461,6 +466,26 @@ function PasswordModal({ token, onClose, onChanged }: { token: string; onClose: 
   </div>
 }
 
+function ProfileView({ user, onChangePassword }: { user: User; onChangePassword: () => void }) {
+  const roleName = user.role === 'admin' ? 'City administrator' : user.role === 'worker' ? 'Field worker' : 'Citizen'
+  return <div className="mx-auto max-w-3xl space-y-5">
+    <div><div className="text-xs font-medium text-slate-500">My account / Profile</div><h1 className="mt-2 text-[28px] font-semibold tracking-[-.05em]">Profile</h1><p className="mt-1 text-sm text-slate-500">Your CivicAI account details and security settings.</p></div>
+    <section className="rounded-2xl border border-line bg-white p-5 shadow-card sm:p-7">
+      <div className="flex items-center gap-4 border-b border-line pb-5">
+        <span className="grid h-14 w-14 place-items-center rounded-full bg-[#e9efe6] text-lg font-bold text-[#356448]">{initials(user.name)}</span>
+        <div className="min-w-0"><h2 className="truncate text-lg font-semibold text-ink">{user.name}</h2><p className="mt-1 text-sm text-slate-500">{roleName}</p></div>
+      </div>
+      <dl className="divide-y divide-line">
+        <div className="grid gap-1 py-4 sm:grid-cols-[150px_1fr] sm:gap-4"><dt className="text-xs font-medium text-slate-500">Full name</dt><dd className="text-sm font-medium text-slate-800">{user.name}</dd></div>
+        <div className="grid gap-1 py-4 sm:grid-cols-[150px_1fr] sm:gap-4"><dt className="text-xs font-medium text-slate-500">Email / login ID</dt><dd className="break-all text-sm font-medium text-slate-800">{user.email}</dd></div>
+        <div className="grid gap-1 py-4 sm:grid-cols-[150px_1fr] sm:gap-4"><dt className="text-xs font-medium text-slate-500">Account type</dt><dd className="text-sm font-medium text-slate-800">{roleName}</dd></div>
+      </dl>
+      <div className="mt-2 flex flex-col justify-between gap-3 rounded-xl bg-[#f6f8f3] p-4 sm:flex-row sm:items-center"><div><h3 className="text-sm font-semibold text-slate-800">Password and security</h3><p className="mt-1 text-xs text-slate-500">Change your password using your current password.</p></div><button onClick={onChangePassword} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-leaf px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#216544]"><KeyRound size={14} />Change password</button></div>
+      <p className="mt-4 text-xs leading-5 text-slate-500">Citizens can see only reports submitted from their own account. CivicAI staff can review reports to process them.</p>
+    </section>
+  </div>
+}
+
 function Overview({
   token,
   user,
@@ -470,6 +495,7 @@ function Overview({
   loading,
   isStaff,
   onViewReports,
+  onViewMap,
   onOpenReport,
   onStatusChange,
   statusBusy,
@@ -482,6 +508,7 @@ function Overview({
   loading: boolean
   isStaff: boolean
   onViewReports: () => void
+  onViewMap: () => void
   onOpenReport: () => void
   onStatusChange: (id: number, status: ReportStatus) => void
   statusBusy: number | null
@@ -523,7 +550,7 @@ function Overview({
         <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500"><span className="h-2 w-2 rounded-sm bg-leaf" /> {isStaff ? 'New community reports' : 'Your reports'}</div>
       </section>
       <section className="overflow-hidden rounded-2xl border border-line bg-white shadow-card">
-        <div className="flex items-start justify-between px-4 pb-3 pt-4 sm:px-5 sm:pt-5"><div><h3 className="text-sm font-semibold text-[#27322a]">{isStaff ? 'Neighborhood pulse' : 'Your reported locations'}</h3><p className="mt-1 text-[11px] text-slate-500">{isStaff ? 'Reported issues around your community' : 'Map of the reports you submitted'}</p></div><button onClick={onViewReports} className="flex items-center gap-1 text-[11px] font-semibold text-leaf hover:text-[#1d5d3b]">{isStaff ? 'Explore map' : 'View map'} <ArrowUpRight size={13} /></button></div>
+        <div className="flex items-start justify-between px-4 pb-3 pt-4 sm:px-5 sm:pt-5"><div><h3 className="text-sm font-semibold text-[#27322a]">{isStaff ? 'Neighborhood pulse' : 'Your reported locations'}</h3><p className="mt-1 text-[11px] text-slate-500">{isStaff ? 'Reported issues around your community' : 'Map of the reports you submitted'}</p></div><button onClick={onViewMap} className="flex items-center gap-1 text-[11px] font-semibold text-leaf hover:text-[#1d5d3b]">{isStaff ? 'Explore map' : 'View map'} <ArrowUpRight size={13} /></button></div>
         <Suspense fallback={<MapLoading className="h-[220px] sm:h-[230px]" />}><MapPanel reports={reports} className="h-[220px] sm:h-[230px]" /></Suspense>
         <div className="flex items-center justify-between px-4 py-3 text-[10px] text-slate-500 sm:px-5"><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#df6854]" />High priority</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#397b60]" />{isStaff ? 'Community reports' : 'Your reports'}</span><span className="font-medium text-slate-400">OpenStreetMap</span></div>
       </section>
