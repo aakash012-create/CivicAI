@@ -107,6 +107,8 @@ export interface Report {
   duplicate_of_id: number | null
   upvote_count: number
   created_by_id: number
+  reporter_name: string | null
+  reporter_email: string | null
   assigned_worker_id: number | null
   created_at: string
   updated_at: string

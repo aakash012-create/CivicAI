@@ -36,3 +36,16 @@ CORS_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+
+# Citizen email verification uses a standard SMTP server. Leave these unset to
+# disable public registration until outbound email has been configured.
+SMTP_HOST = os.getenv("SMTP_HOST", "").strip()
+SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
+SMTP_USERNAME = os.getenv("SMTP_USERNAME", "").strip()
+SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
+SMTP_FROM = os.getenv("SMTP_FROM", "").strip()
+SMTP_STARTTLS = os.getenv("SMTP_STARTTLS", "true").strip().lower() in {"1", "true", "yes", "on"}
+SMTP_USE_SSL = os.getenv("SMTP_USE_SSL", "false").strip().lower() in {"1", "true", "yes", "on"}
+REGISTRATION_OTP_TTL_SECONDS = int(os.getenv("REGISTRATION_OTP_TTL_SECONDS", "600"))
+REGISTRATION_OTP_RESEND_SECONDS = int(os.getenv("REGISTRATION_OTP_RESEND_SECONDS", "60"))
+REGISTRATION_OTP_MAX_ATTEMPTS = int(os.getenv("REGISTRATION_OTP_MAX_ATTEMPTS", "5"))

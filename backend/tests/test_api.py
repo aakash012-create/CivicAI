@@ -24,10 +24,25 @@ from fastapi.testclient import TestClient
 
 from app.database import Base, _normalize_database_url
 from app.main import app, _initialize_database, _migrate_existing_report_schema
+from app import main as main_module
 from app import ai
 from app import storage
 from app.models import Report, User, utc_now
 from app.routing import CATEGORIES
+
+
+_TEST_OTP_CODES: dict[str, str] = {}
+
+
+@pytest.fixture(autouse=True)
+def fake_registration_email(monkeypatch):
+    _TEST_OTP_CODES.clear()
+    monkeypatch.setattr(main_module, "registration_email_configured", lambda: True)
+    monkeypatch.setattr(
+        main_module,
+        "send_registration_code",
+        lambda email, code: _TEST_OTP_CODES.__setitem__(email, code),
+    )
 
 
 @pytest.mark.parametrize(
@@ -63,8 +78,40 @@ def register_citizen(client: TestClient) -> tuple[str, str]:
         "/api/auth/register",
         json={"name": "Test Citizen", "email": email, "password": password},
     )
-    assert response.status_code == 201
-    return email, response.json()["access_token"]
+    assert response.status_code == 202
+    code = _TEST_OTP_CODES[email]
+    verified = client.post("/api/auth/register/verify", json={"email": email, "code": code})
+    assert verified.status_code == 200
+    return email, verified.json()["access_token"]
+
+
+def test_registration_requires_correct_email_code(client: TestClient):
+    email = f"verify-{uuid4().hex}@example.test"
+    password = "citizen-tests-password"
+    started = client.post(
+        "/api/auth/register",
+        json={"name": "Verified Citizen", "email": email, "password": password},
+    )
+    assert started.status_code == 202
+    assert client.post("/api/auth/login", json={"email": email, "password": password}).status_code == 401
+    wrong_code = "000001" if _TEST_OTP_CODES[email] != "000001" else "000002"
+    wrong = client.post("/api/auth/register/verify", json={"email": email, "code": wrong_code})
+    assert wrong.status_code == 400
+    verified = client.post(
+        "/api/auth/register/verify", json={"email": email, "code": _TEST_OTP_CODES[email]}
+    )
+    assert verified.status_code == 200
+    assert verified.json()["user"]["email"] == email
+
+
+def test_registration_is_disabled_without_smtp(client: TestClient, monkeypatch):
+    monkeypatch.setattr(main_module, "registration_email_configured", lambda: False)
+    response = client.post(
+        "/api/auth/register",
+        json={"name": "Unverified Citizen", "email": "no-smtp@example.test", "password": "citizen-tests-password"},
+    )
+    assert response.status_code == 503
+    assert "Email verification is not configured" in response.json()["detail"]
 
 
 def test_citizen_registration_admin_access_and_empty_report_feed(client: TestClient):
@@ -182,7 +229,10 @@ def test_citizens_only_see_their_reports_while_staff_sees_all(client: TestClient
     admin_feed = client.get("/api/reports", headers=admin_headers).json()
     admin_ids = {item["id"] for item in admin_feed}
     assert {first_report["id"], second_report["id"]}.issubset(admin_ids)
-    assert client.get(f"/api/reports/{first_report['id']}", headers=admin_headers).status_code == 200
+    admin_detail = client.get(f"/api/reports/{first_report['id']}", headers=admin_headers)
+    assert admin_detail.status_code == 200
+    assert admin_detail.json()["reporter_name"] == "Test Citizen"
+    assert admin_detail.json()["reporter_email"].startswith("citizen-")
     assert client.get("/api/analytics", headers=admin_headers).json()["total_reports"] >= 2
 
 
@@ -334,6 +384,12 @@ def test_staff_can_change_status_and_citizens_cannot(client: TestClient):
     )
     assert worker.status_code == 201
     worker_token = sign_in(client, "worker@example.test", "worker-tests-password")
+    worker_detail = client.get(
+        f"/api/reports/{report_id}", headers={"Authorization": f"Bearer {worker_token}"}
+    )
+    assert worker_detail.status_code == 200
+    assert worker_detail.json()["reporter_name"] == "Test Citizen"
+    assert worker_detail.json()["reporter_email"]
     updated = client.patch(
         path,
         headers={"Authorization": f"Bearer {worker_token}"},

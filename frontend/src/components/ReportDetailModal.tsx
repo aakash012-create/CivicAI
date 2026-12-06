@@ -122,6 +122,12 @@ export default function ReportDetailModal({
                 )}
               </section>
 
+              {isStaff && <section className="rounded-2xl border border-slate-200 bg-white p-4">
+                <h3 className="text-sm font-semibold text-slate-700">Reporter details</h3>
+                <p className="mt-2 text-sm text-slate-700">{report.reporter_name || 'Name unavailable'}</p>
+                {report.reporter_email ? <a href={`mailto:${report.reporter_email}`} className="mt-1 inline-block text-xs font-medium text-leaf hover:underline">{report.reporter_email}</a> : <p className="mt-1 text-xs text-slate-500">Email unavailable</p>}
+              </section>}
+
               <section className="rounded-2xl border border-green-100 bg-[#f5f8f2] p-4">
                 <div className="flex items-start justify-between gap-3">
                   <div><h3 className="text-sm font-semibold text-slate-700">Suggested receiving office</h3><p className="mt-1 text-sm text-slate-700">{report.routing_destination}</p>{report.recipient_name && <p className="mt-1 text-xs text-slate-500">Specific office: {report.recipient_name}</p>}</div>

@@ -1,11 +1,17 @@
+import hashlib
+import hmac
 import math
 import logging
 import mimetypes
 import re
 import secrets
+import smtplib
+import ssl
+import time
 from contextlib import asynccontextmanager
 from collections import Counter
 from datetime import timedelta
+from email.message import EmailMessage
 from pathlib import Path
 from uuid import uuid4
 
@@ -18,11 +24,11 @@ from sqlalchemy.orm import Session
 
 from .ai import analyze_report
 from .auth import create_access_token, get_current_user, hash_password, require_admin, require_staff, verify_password
-from .config import CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, REQUIRE_REMOTE_IMAGE_STORAGE, UPLOAD_DIR, YOLO_MODEL_PATH
+from .config import CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, JWT_SECRET, REGISTRATION_OTP_MAX_ATTEMPTS, REGISTRATION_OTP_RESEND_SECONDS, REGISTRATION_OTP_TTL_SECONDS, REQUIRE_REMOTE_IMAGE_STORAGE, SMTP_FROM, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT, SMTP_STARTTLS, SMTP_USERNAME, SMTP_USE_SSL, UPLOAD_DIR, YOLO_MODEL_PATH
 from .database import Base, SessionLocal, engine, get_db
-from .models import Report, User, utc_now
+from .models import RegistrationOTP, Report, User, utc_now
 from .routing import AUTO_DESTINATION, CATEGORIES, PRIVATE_CATEGORIES, ROUTING_DESTINATIONS, suggested_destination
-from .schemas import AiStatus, AnalyticsOut, ChartItem, CitizenRegistration, LoginRequest, PasswordChange, ReportOut, StatusUpdate, TokenResponse, UserOut, WorkerCreate
+from .schemas import AiStatus, AnalyticsOut, ChartItem, CitizenRegistration, LoginRequest, PasswordChange, RegistrationOTPRequested, RegistrationOTPVerify, ReportOut, StatusUpdate, TokenResponse, UserOut, WorkerCreate
 from .storage import download_from_supabase, remote_storage_enabled, upload_to_supabase
 
 
@@ -170,15 +176,112 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
     return TokenResponse(access_token=create_access_token(user), user=UserOut.model_validate(user))
 
 
-@app.post("/api/auth/register", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
-def register_citizen(payload: CitizenRegistration, db: Session = Depends(get_db)) -> TokenResponse:
-    user = User(
-        name=payload.name,
-        email=payload.email,
-        password_hash=hash_password(payload.password),
-        role="citizen",
+def registration_email_configured() -> bool:
+    return bool(SMTP_HOST and SMTP_FROM)
+
+
+def send_registration_code(email: str, code: str) -> None:
+    message = EmailMessage()
+    message["Subject"] = "Your CivicAI verification code"
+    message["From"] = SMTP_FROM
+    message["To"] = email
+    message.set_content(
+        f"Your CivicAI registration code is {code}. It expires in "
+        f"{max(1, REGISTRATION_OTP_TTL_SECONDS // 60)} minutes. "
+        "If you did not request this, you can ignore this email."
     )
+    context = ssl.create_default_context()
+    if SMTP_USE_SSL:
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=context, timeout=20) as server:
+            if SMTP_USERNAME:
+                server.login(SMTP_USERNAME, SMTP_PASSWORD)
+            server.send_message(message)
+        return
+    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=20) as server:
+        if SMTP_STARTTLS:
+            server.starttls(context=context)
+        if SMTP_USERNAME:
+            server.login(SMTP_USERNAME, SMTP_PASSWORD)
+        server.send_message(message)
+
+
+def _registration_code_hash(email: str, code: str) -> str:
+    value = f"civicai-registration:{email}:{code}".encode()
+    return hmac.new(JWT_SECRET.encode(), value, hashlib.sha256).hexdigest()
+
+
+@app.post("/api/auth/register", response_model=RegistrationOTPRequested, status_code=status.HTTP_202_ACCEPTED)
+def register_citizen(payload: CitizenRegistration, db: Session = Depends(get_db)) -> RegistrationOTPRequested:
+    if not registration_email_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="Email verification is not configured yet. Please contact the CivicAI administrator.",
+        )
+    if db.scalar(select(User.id).where(User.email == payload.email)) is not None:
+        raise HTTPException(status_code=409, detail="An account with this email already exists")
+
+    now = int(time.time())
+    pending = db.get(RegistrationOTP, payload.email)
+    if pending and now - pending.sent_at < REGISTRATION_OTP_RESEND_SECONDS:
+        remaining = REGISTRATION_OTP_RESEND_SECONDS - (now - pending.sent_at)
+        raise HTTPException(status_code=429, detail=f"Please wait {remaining} seconds before requesting another code")
+
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    pending = RegistrationOTP(
+        email=payload.email,
+        name=payload.name,
+        password_hash=hash_password(payload.password),
+        code_hash=_registration_code_hash(payload.email, code),
+        expires_at=now + REGISTRATION_OTP_TTL_SECONDS,
+        sent_at=now,
+        attempts=0,
+    )
+    db.merge(pending)
+    db.commit()
+    try:
+        send_registration_code(payload.email, code)
+    except Exception as exc:
+        logging.getLogger("civicai.email").exception("Failed to send citizen registration email")
+        db.execute(delete(RegistrationOTP).where(RegistrationOTP.email == payload.email))
+        db.commit()
+        raise HTTPException(status_code=502, detail="Could not send the verification email. Check the email settings and try again.") from exc
+    return RegistrationOTPRequested(
+        message=f"A verification code was sent to {payload.email}.",
+        expires_in_seconds=REGISTRATION_OTP_TTL_SECONDS,
+    )
+
+
+@app.post("/api/auth/register/verify", response_model=TokenResponse)
+def verify_registration_code(payload: RegistrationOTPVerify, db: Session = Depends(get_db)) -> TokenResponse:
+    pending = db.get(RegistrationOTP, payload.email)
+    if pending is None:
+        raise HTTPException(status_code=400, detail="No pending registration was found. Request a new code.")
+    now = int(time.time())
+    if now >= pending.expires_at:
+        db.delete(pending)
+        db.commit()
+        raise HTTPException(status_code=400, detail="That code has expired. Request a new one.")
+    if pending.attempts >= REGISTRATION_OTP_MAX_ATTEMPTS:
+        db.delete(pending)
+        db.commit()
+        raise HTTPException(status_code=429, detail="Too many incorrect codes. Request a new one.")
+    expected = _registration_code_hash(payload.email, payload.code)
+    if not hmac.compare_digest(expected, pending.code_hash):
+        pending.attempts += 1
+        if pending.attempts >= REGISTRATION_OTP_MAX_ATTEMPTS:
+            db.delete(pending)
+            db.commit()
+            raise HTTPException(status_code=429, detail="Too many incorrect codes. Request a new one.")
+        db.commit()
+        raise HTTPException(status_code=400, detail="The verification code is incorrect")
+    if db.scalar(select(User.id).where(User.email == payload.email)) is not None:
+        db.delete(pending)
+        db.commit()
+        raise HTTPException(status_code=409, detail="An account with this email already exists")
+
+    user = User(name=pending.name, email=pending.email, password_hash=pending.password_hash, role="citizen")
     db.add(user)
+    db.delete(pending)
     try:
         db.commit()
     except IntegrityError:

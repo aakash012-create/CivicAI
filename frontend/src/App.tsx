@@ -25,7 +25,7 @@ import {
   User as UserIcon,
   X,
 } from 'lucide-react'
-import { changePassword, createWorker, getAiStatus, getAnalytics, getMe, getReports, getWorkers, login, registerCitizen, updateStatus } from './api'
+import { changePassword, createWorker, getAiStatus, getAnalytics, getMe, getReports, getWorkers, login, registerCitizen, updateStatus, verifyCitizenRegistration } from './api'
 import RenderErrorBoundary from './components/RenderErrorBoundary'
 const MapPanel = lazy(() => import('./components/MapPanel'))
 const ReportModal = lazy(() => import('./components/ReportModal'))
@@ -287,12 +287,18 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, user: User) => void
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
+  const [awaitingCode, setAwaitingCode] = useState(false)
+  const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
 
   function changeMode(next: 'login' | 'register') {
     setMode(next)
+    setAwaitingCode(false)
+    setCode('')
     setError('')
+    setNotice('')
     setPassword('')
     setConfirmPassword('')
   }
@@ -302,16 +308,40 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, user: User) => void
     setBusy(true)
     setError('')
     try {
-      if (mode === 'register' && password !== confirmPassword) {
-        setError('The passwords do not match.')
-        return
+      if (mode === 'register') {
+        if (awaitingCode) {
+          const result = await verifyCitizenRegistration(email, code)
+          onLogin(result.access_token, result.user)
+        } else {
+          if (password !== confirmPassword) {
+            setError('The passwords do not match.')
+            return
+          }
+          const result = await registerCitizen({ name, email, password })
+          setAwaitingCode(true)
+          setNotice(result.message)
+          setCode('')
+        }
+      } else {
+        const result = await login(email, password)
+        onLogin(result.access_token, result.user)
       }
-      const result = mode === 'register'
-        ? await registerCitizen({ name, email, password })
-        : await login(email, password)
-      onLogin(result.access_token, result.user)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not sign in.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function resendCode() {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await registerCitizen({ name, email, password })
+      setNotice(result.message)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not resend the verification code.')
     } finally {
       setBusy(false)
     }
@@ -336,30 +366,38 @@ function LoginScreen({ onLogin }: { onLogin: (token: string, user: User) => void
       <div className="mb-8 lg:hidden"><Brand /></div>
       <div className="mx-auto w-full max-w-[430px] py-4">
         <div className="text-xs font-bold uppercase tracking-[.16em] text-leaf">Welcome to CivicAI</div>
-        <h2 className="mt-2 text-[32px] font-semibold tracking-[-.05em] text-[#202820]">{mode === 'register' ? 'Create a citizen account' : 'Sign in to CivicAI'}</h2>
-        <p className="mt-2 text-sm leading-6 text-slate-500">{mode === 'register' ? 'Create an account to report and follow community issues.' : 'Use your citizen, worker, or administrator account.'}</p>
+        <h2 className="mt-2 text-[32px] font-semibold tracking-[-.05em] text-[#202820]">{mode === 'register' ? (awaitingCode ? 'Verify your email' : 'Create a citizen account') : 'Sign in to CivicAI'}</h2>
+        <p className="mt-2 text-sm leading-6 text-slate-500">{mode === 'register' ? (awaitingCode ? `Enter the six digit code sent to ${email}.` : 'Create an account to report and follow community issues.') : 'Use your citizen, worker, or administrator account.'}</p>
         <div className="mt-6 grid grid-cols-2 rounded-xl bg-slate-100 p-1">
           <button type="button" onClick={() => changeMode('login')} className={`rounded-lg px-3 py-2.5 text-xs font-semibold transition ${mode === 'login' ? 'bg-white text-ink shadow-sm' : 'text-slate-500'}`}>Sign in</button>
           <button type="button" onClick={() => changeMode('register')} className={`rounded-lg px-3 py-2.5 text-xs font-semibold transition ${mode === 'register' ? 'bg-white text-ink shadow-sm' : 'text-slate-500'}`}>Create account</button>
         </div>
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          {mode === 'register' && <label className="block text-xs font-semibold text-slate-700">Full name
+          {mode === 'register' && !awaitingCode && <label className="block text-xs font-semibold text-slate-700">Full name
             <input required minLength={2} maxLength={120} autoComplete="name" value={name} onChange={(event) => setName(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3.5 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100" />
           </label>}
-          <label className="block text-xs font-semibold text-slate-700">Email address
+          {mode !== 'register' && <label className="block text-xs font-semibold text-slate-700">Email address
             <input required type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3.5 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100" />
-          </label>
-          <label className="block text-xs font-semibold text-slate-700">Password
+          </label>}
+          {mode === 'register' && awaitingCode && <label className="block text-xs font-semibold text-slate-700">Email verification code
+            <input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" minLength={6} maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, '').slice(0, 6))} placeholder="6 digit code" className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3.5 text-sm font-normal tracking-[.25em] outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100" />
+          </label>}
+          {mode === 'register' && !awaitingCode && <label className="block text-xs font-semibold text-slate-700">Email address
+            <input required type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3.5 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100" />
+          </label>}
+          {(mode !== 'register' || (mode === 'register' && !awaitingCode)) && <label className="block text-xs font-semibold text-slate-700">Password
             <input required minLength={mode === 'register' ? 12 : 1} maxLength={128} type="password" autoComplete={mode === 'register' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3.5 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100" />
-          </label>
-          {mode === 'register' && <label className="block text-xs font-semibold text-slate-700">Confirm password
+          </label>}
+          {mode === 'register' && !awaitingCode && <label className="block text-xs font-semibold text-slate-700">Confirm password
             <input required minLength={12} maxLength={128} type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} className="mt-2 block w-full rounded-xl border border-slate-200 bg-white px-3.5 py-3.5 text-sm font-normal outline-none transition focus:border-leaf focus:ring-4 focus:ring-green-100" />
           </label>}
-          {mode === 'register' && <p className="-mt-2 text-[11px] text-slate-400">Use at least 12 characters. Staff accounts are created by the administrator.</p>}
+          {mode === 'register' && !awaitingCode && <p className="-mt-2 text-[11px] text-slate-400">Use at least 12 characters. Staff accounts are created by the administrator.</p>}
+          {notice && <div role="status" className="rounded-lg bg-green-50 px-3 py-2.5 text-xs text-green-800">{notice}</div>}
           {error && <div role="alert" className="rounded-lg bg-red-50 px-3 py-2.5 text-xs text-red-700">{error}</div>}
           <button disabled={busy} className="flex w-full items-center justify-center gap-2 rounded-xl bg-leaf px-4 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#216544] disabled:opacity-70">
-            {busy ? <LoaderCircle size={17} className="animate-spin" /> : null}{busy ? (mode === 'register' ? 'Creating account…' : 'Signing in…') : (mode === 'register' ? 'Create account' : 'Continue to CivicAI')}{!busy && <ArrowRight size={16} />}
+            {busy ? <LoaderCircle size={17} className="animate-spin" /> : null}{busy ? (mode === 'register' ? (awaitingCode ? 'Verifying…' : 'Sending code…') : 'Signing in…') : (mode === 'register' ? (awaitingCode ? 'Verify and create account' : 'Send verification code') : 'Continue to CivicAI')}{!busy && <ArrowRight size={16} />}
           </button>
+          {mode === 'register' && awaitingCode && <button type="button" disabled={busy} onClick={resendCode} className="w-full rounded-xl border border-slate-200 px-4 py-3 text-xs font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-60">Resend code</button>}
         </form>
         <div className="mt-6 flex items-center justify-center gap-2 text-[10px] leading-5 text-slate-400"><ShieldCheck size={13} /> Reports are saved in this workspace for staff review.</div>
       </div>

@@ -27,9 +27,16 @@ export async function login(email: string, password: string) {
 }
 
 export async function registerCitizen(fields: { name: string; email: string; password: string }) {
-  return request<{ access_token: string; user: User }>('/auth/register', undefined, {
+  return request<{ message: string; expires_in_seconds: number }>('/auth/register', undefined, {
     method: 'POST',
     body: JSON.stringify(fields),
+  })
+}
+
+export async function verifyCitizenRegistration(email: string, code: string) {
+  return request<{ access_token: string; user: User }>('/auth/register/verify', undefined, {
+    method: 'POST',
+    body: JSON.stringify({ email, code }),
   })
 }
 

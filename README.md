@@ -31,13 +31,13 @@ Open the Vite URL (usually `http://localhost:5173`). API docs are at `http://loc
 
 ## Accounts and staff access
 
-Citizens create their own account from the sign-in page. Passwords must be at least 12 characters. Staff accounts cannot self-register: the initial administrator is created on first startup, and administrators create field workers from the **Field team** page.
+Citizens create their own account from the sign-in page after verifying a six-digit email code. Codes expire after 10 minutes, can be resent after 60 seconds, and allow up to five attempts. Passwords must be at least 12 characters. Staff accounts cannot self-register: the initial administrator is created on first startup, and administrators create field workers from the **Field team** page.
 
 Citizens can list, open, view photos for, and see analytics for only their own reports. Administrators and field workers can review reports across accounts.
 
 Signed-in users can change their password from the key icon in the top bar.
 
-Citizen registration currently does not send email verification or password reset emails. Configure an email provider and account recovery flow before opening a public service to unrestricted sign-ups.
+Registration requires an SMTP server. Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM`; `SMTP_STARTTLS=true` is the default for port 587, while `SMTP_USE_SSL=true` is for providers using implicit TLS (commonly port 465). Until `SMTP_HOST` and `SMTP_FROM` are configured, sign-up returns a clear setup error and no account is created. Verification codes are stored as keyed hashes and are never logged. This flow does not provide password reset emails.
 
 Cybercrime, government-service, health, consumer/company, employment, and women/child-safety reports are private to their reporter and signed-in CivicAI staff. Supabase Storage is accessed only by the backend using its server-side service key; uploaded images are returned through the authenticated CivicAI image endpoint. Private reports are not visible to other citizens. Do not submit passwords, one-time codes, card details, or information requiring emergency response.
 
@@ -109,12 +109,14 @@ Commit and push the project including `render.yaml`. Never commit `.env`, `backe
 3. Review the Blueprint and deploy. The API initializes its tables on startup and checks `/api/health`. The frontend build uses the API URL entered above. Sign in as the administrator with the credentials you configured; citizens can register from the sign-in page, and the administrator can create worker accounts.
 4. Check `https://civicai-api.onrender.com/api/health`; then open `https://civicai-web.onrender.com` and submit a report with a photo. The Supabase private bucket stores photos persistently, and the backend requires remote image storage in this hosted configuration so uploaded photos are not silently written to Render's temporary disk.
 
+Before enabling citizen registration, open the `civicai-api` service in Render, go to **Environment**, and add the SMTP settings listed above. Add them as environment variables in Render; do not commit provider passwords to GitHub. After saving, redeploy the API. The registration page will send a verification code once SMTP is configured.
+
 ### Free plan behavior and AI
 
 - Render Free web services sleep after 15 minutes without traffic and take roughly a minute to wake. Render's filesystem is temporary, so the Blueprint uses Supabase for both PostgreSQL and report photos. Render Free does not include persistent disks, and its free Postgres expires after 30 days.
 - Supabase Free currently lists 500 MB database space, 1 GB file storage, and project pausing after a week of inactivity. A paused project can be resumed from the Supabase dashboard; the first request after a Render sleep or Supabase pause may take longer.
 - AI credentials are optional. Without `GEMINI_API_KEY`, CivicAI still accepts reports and uses its built-in rule-based triage fallback. To use Gemini, add `GEMINI_API_KEY` to the Render API service environment. YOLO additionally needs the optional Python package and compatible model weights; no weights are included in this repository, so YOLO is not enabled by this Blueprint by default.
-- This hosted app stores and tracks reports in its own database. It does not deliver them to a municipal, police, ministerial, or company system. It also does not send email verification or password recovery messages. Review the current account and privacy requirements before opening it to public use.
+- This hosted app stores and tracks reports in its own database. It does not deliver them to a municipal, police, ministerial, or company system. Citizen registration email verification works only after SMTP is configured; password recovery emails are not included.
 
 Docker Compose remains available for running the complete stack locally. For a public service, plan for reliable uptime, backups, account recovery, privacy review, and a staffed team responsible for reviewing reports; free hosting does not provide production guarantees.
 

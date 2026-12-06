@@ -50,6 +50,24 @@ class CitizenRegistration(AccountCreate):
     pass
 
 
+class RegistrationOTPVerify(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("Enter a valid email address")
+        return value
+
+
+class RegistrationOTPRequested(BaseModel):
+    message: str
+    expires_in_seconds: int
+
+
 class WorkerCreate(AccountCreate):
     pass
 
@@ -88,6 +106,8 @@ class ReportOut(BaseModel):
     duplicate_of_id: int | None
     upvote_count: int
     created_by_id: int
+    reporter_name: str | None
+    reporter_email: str | None
     assigned_worker_id: int | None
     created_at: datetime
     updated_at: datetime
