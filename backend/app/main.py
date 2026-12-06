@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 
 from .ai import analyze_report
 from .auth import create_access_token, get_current_user, hash_password, require_admin, require_staff, verify_password
-from .config import CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, JWT_SECRET, REGISTRATION_OTP_MAX_ATTEMPTS, REGISTRATION_OTP_RESEND_SECONDS, REGISTRATION_OTP_TTL_SECONDS, REQUIRE_REMOTE_IMAGE_STORAGE, SENDGRID_API_KEY, SENDGRID_FROM_EMAIL, SMTP_FROM, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT, SMTP_STARTTLS, SMTP_USERNAME, SMTP_USE_SSL, UPLOAD_DIR, YOLO_MODEL_PATH
+from .config import BREVO_API_KEY, BREVO_FROM_EMAIL, CIVICAI_ADMIN_EMAIL, CIVICAI_ADMIN_NAME, CIVICAI_ADMIN_PASSWORD, CORS_ORIGINS, GEMINI_API_KEY, GEMINI_MODEL, JWT_SECRET, REGISTRATION_OTP_MAX_ATTEMPTS, REGISTRATION_OTP_RESEND_SECONDS, REGISTRATION_OTP_TTL_SECONDS, REQUIRE_REMOTE_IMAGE_STORAGE, SENDGRID_API_KEY, SENDGRID_FROM_EMAIL, SMTP_FROM, SMTP_HOST, SMTP_PASSWORD, SMTP_PORT, SMTP_STARTTLS, SMTP_USERNAME, SMTP_USE_SSL, UPLOAD_DIR, YOLO_MODEL_PATH
 from .database import Base, SessionLocal, engine, get_db
 from .models import RegistrationOTP, Report, User, utc_now
 from .routing import AUTO_DESTINATION, CATEGORIES, PRIVATE_CATEGORIES, ROUTING_DESTINATIONS, suggested_destination
@@ -180,10 +180,42 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse
 
 
 def registration_email_configured() -> bool:
-    return bool((SENDGRID_API_KEY and SENDGRID_FROM_EMAIL) or (SMTP_HOST and SMTP_FROM))
+    return bool(
+        (BREVO_API_KEY and BREVO_FROM_EMAIL)
+        or (SENDGRID_API_KEY and SENDGRID_FROM_EMAIL)
+        or (SMTP_HOST and SMTP_FROM)
+    )
 
 
 def send_registration_code(email: str, code: str) -> None:
+    if BREVO_API_KEY and BREVO_FROM_EMAIL:
+        request = urllib.request.Request(
+            "https://api.brevo.com/v3/smtp/email",
+            data=json.dumps({
+                "sender": {"email": BREVO_FROM_EMAIL, "name": "CivicAI"},
+                "to": [{"email": email}],
+                "subject": "Your CivicAI verification code",
+                "textContent": (
+                    f"Your CivicAI registration code is {code}. It expires in "
+                    f"{max(1, REGISTRATION_OTP_TTL_SECONDS // 60)} minutes. "
+                    "If you did not request this, you can ignore this email."
+                ),
+            }).encode(),
+            headers={
+                "api-key": BREVO_API_KEY,
+                "accept": "application/json",
+                "content-type": "application/json",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=20):
+                pass
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")[:1000]
+            raise RuntimeError(f"Brevo returned HTTP {exc.code}: {detail}") from exc
+        return
+
     if SENDGRID_API_KEY and SENDGRID_FROM_EMAIL:
         request = urllib.request.Request(
             "https://api.sendgrid.com/v3/mail/send",

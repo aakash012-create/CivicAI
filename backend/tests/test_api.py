@@ -146,6 +146,37 @@ def test_sendgrid_delivery_uses_https_api(monkeypatch):
     assert captured["timeout"] == 20
 
 
+def test_brevo_delivery_uses_https_api(monkeypatch):
+    monkeypatch.setattr(main_module, "BREVO_API_KEY", "test-brevo-key")
+    monkeypatch.setattr(main_module, "BREVO_FROM_EMAIL", "verified@example.test")
+    captured = {}
+
+    class FakeResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_):
+            return False
+
+    def fake_urlopen(request, timeout):
+        captured["request"] = request
+        captured["timeout"] = timeout
+        return FakeResponse()
+
+    monkeypatch.setattr(main_module.urllib.request, "urlopen", fake_urlopen)
+    send_real_registration_code("person@example.test", "654321")
+
+    request = captured["request"]
+    headers = {key.lower(): value for key, value in request.header_items()}
+    body = json.loads(request.data)
+    assert request.full_url == "https://api.brevo.com/v3/smtp/email"
+    assert headers["api-key"] == "test-brevo-key"
+    assert body["sender"]["email"] == "verified@example.test"
+    assert body["to"][0]["email"] == "person@example.test"
+    assert "654321" in body["textContent"]
+    assert captured["timeout"] == 20
+
+
 def test_citizen_registration_admin_access_and_empty_report_feed(client: TestClient):
     email, token = register_citizen(client)
     assert client.get("/api/reports").status_code == 401
