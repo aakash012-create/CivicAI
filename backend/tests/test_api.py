@@ -22,12 +22,26 @@ from sqlalchemy import create_engine, inspect, select
 from sqlalchemy.orm import Session
 from fastapi.testclient import TestClient
 
-from app.database import Base
+from app.database import Base, _normalize_database_url
 from app.main import app, _initialize_database, _migrate_existing_report_schema
 from app import ai
 from app import storage
 from app.models import Report, User, utc_now
 from app.routing import CATEGORIES
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("postgres://user:pass@host:5432/db", "postgresql+psycopg://user:pass@host:5432/db"),
+        ("postgresql://user:pass@host:5432/db", "postgresql+psycopg://user:pass@host:5432/db"),
+        ("postgresql+psycopg2://user:pass@host:5432/db", "postgresql+psycopg://user:pass@host:5432/db"),
+        ("postgresql+psycopg://user:pass@host:5432/db", "postgresql+psycopg://user:pass@host:5432/db"),
+        ("sqlite:///civicai.db", "sqlite:///civicai.db"),
+    ],
+)
+def test_database_url_uses_psycopg_v3(source: str, expected: str):
+    assert _normalize_database_url(source) == expected
 
 
 @pytest.fixture(scope="module")
@@ -115,6 +129,63 @@ def test_report_submission_uploads_photo_and_flags_nearby_duplicate(client: Test
     assert image_response.status_code == 200
 
 
+def test_citizens_only_see_their_reports_while_staff_sees_all(client: TestClient):
+    _, first_token = register_citizen(client)
+    _, second_token = register_citizen(client)
+    first_headers = {"Authorization": f"Bearer {first_token}"}
+    second_headers = {"Authorization": f"Bearer {second_token}"}
+    image_bytes = b"\x89PNG\r\n\x1a\nreport photo"
+
+    first_response = client.post(
+        "/api/reports",
+        headers=first_headers,
+        data={
+            "description": "A broken streetlight near the public park entrance.",
+            "category": "Roads",
+        },
+        files={"image": ("streetlight.png", image_bytes, "image/png")},
+    )
+    second_response = client.post(
+        "/api/reports",
+        headers=second_headers,
+        data={
+            "description": "A damaged sidewalk beside the community library.",
+            "category": "Roads",
+        },
+    )
+    assert first_response.status_code == second_response.status_code == 201
+    first_report = first_response.json()
+    second_report = second_response.json()
+    assert first_report["is_private"] is False
+    assert second_report["is_private"] is False
+
+    first_feed = client.get("/api/reports", headers=first_headers).json()
+    second_feed = client.get("/api/reports", headers=second_headers).json()
+    assert {item["id"] for item in first_feed} == {first_report["id"]}
+    assert {item["id"] for item in second_feed} == {second_report["id"]}
+    assert client.get(f"/api/reports/{first_report['id']}", headers=second_headers).status_code == 404
+    assert client.get(f"/api/reports/{second_report['id']}", headers=first_headers).status_code == 404
+    assert client.get(
+        f"/api/reports/{first_report['id']}/image", headers=second_headers
+    ).status_code == 404
+    assert client.get(
+        f"/api/reports/{first_report['id']}/image", headers=first_headers
+    ).status_code == 200
+
+    first_analytics = client.get("/api/analytics", headers=first_headers).json()
+    second_analytics = client.get("/api/analytics", headers=second_headers).json()
+    assert first_analytics["total_reports"] == 1
+    assert second_analytics["total_reports"] == 1
+
+    admin_token = sign_in(client, "admin@civicai.test", "civicai-tests-admin-password")
+    admin_headers = {"Authorization": f"Bearer {admin_token}"}
+    admin_feed = client.get("/api/reports", headers=admin_headers).json()
+    admin_ids = {item["id"] for item in admin_feed}
+    assert {first_report["id"], second_report["id"]}.issubset(admin_ids)
+    assert client.get(f"/api/reports/{first_report['id']}", headers=admin_headers).status_code == 200
+    assert client.get("/api/analytics", headers=admin_headers).json()["total_reports"] >= 2
+
+
 def test_multi_issue_routing_supports_private_locationless_cyber_reports(client: TestClient):
     _, owner_token = register_citizen(client)
     report_response = client.post(
@@ -177,7 +248,7 @@ def test_private_report_photo_uses_authenticated_supabase_storage(client: TestCl
         return FakeResponse(image_bytes)
 
     monkeypatch.setattr(storage, "SUPABASE_URL", "https://civicai-tests.supabase.co")
-    monkeypatch.setattr(storage, "SUPABASE_SERVICE_ROLE_KEY", "test-service-role-secret")
+    monkeypatch.setattr(storage, "SUPABASE_SERVICE_ROLE_KEY", "sb_secret_test-service-key")
     monkeypatch.setattr(storage.urllib.request, "urlopen", fake_urlopen)
 
     response = client.post(
@@ -196,7 +267,8 @@ def test_private_report_photo_uses_authenticated_supabase_storage(client: TestCl
     assert "/public/" not in report["image_url"]
     assert len(requests) == 1
     assert requests[0].get_method() == "POST"
-    assert requests[0].get_header("Authorization") == "Bearer test-service-role-secret"
+    assert requests[0].get_header("Apikey") == "sb_secret_test-service-key"
+    assert requests[0].get_header("Authorization") is None
 
     image_response = client.get(
         f"/api/reports/{report['id']}/image",

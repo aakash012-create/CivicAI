@@ -33,6 +33,8 @@ Open the Vite URL (usually `http://localhost:5173`). API docs are at `http://loc
 
 Citizens create their own account from the sign-in page. Passwords must be at least 12 characters. Staff accounts cannot self-register: the initial administrator is created on first startup, and administrators create field workers from the **Field team** page.
 
+Citizens can list, open, view photos for, and see analytics for only their own reports. Administrators and field workers can review reports across accounts.
+
 Signed-in users can change their password from the key icon in the top bar.
 
 Citizen registration currently does not send email verification or password reset emails. Configure an email provider and account recovery flow before opening a public service to unrestricted sign-ups.
@@ -81,7 +83,7 @@ The repository includes a Render Blueprint at the project root in `render.yaml`.
 
 1. Create a Supabase project and save its database password.
 2. In **Storage**, create a bucket named `civicai-reports` and leave **Public bucket** turned off. The API uploads and retrieves files using the service-role key, so the browser never gets a public image URL or the privileged key.
-3. In **Project Settings → API**, copy the Project URL and the `service_role` key. Keep the service-role key secret; it belongs only in the Render API environment.
+3. In **Project Settings → API Keys**, copy the Project URL and a server-side secret key (`sb_secret_…`) if available. CivicAI also accepts the legacy `service_role` JWT key. Put either key only in Render's `SUPABASE_SERVICE_ROLE_KEY` field; never put it in frontend settings or GitHub.
 4. Open **Connect** and copy the **Session pooler** URI for PostgreSQL. Render's free outbound network may not connect to Supabase's IPv6-only direct database endpoint, so use the session pooler. Replace the `postgresql://` prefix with `postgresql+psycopg://` and add `?sslmode=require` (or `&sslmode=require` if the URI already has query parameters). Preserve the username, host, port, and database supplied by Supabase, and URL-encode special characters in the password.
 
 ### 2. Push this repository to GitHub
@@ -100,7 +102,7 @@ Commit and push the project including `render.yaml`. Never commit `.env`, `backe
    | `CIVICAI_ADMIN_PASSWORD` | A new, unique password (use at least 16 characters) |
    | `CORS_ORIGINS` | `https://civicai-web.onrender.com` |
    | `SUPABASE_URL` | Your Supabase Project URL, such as `https://<project-ref>.supabase.co` |
-   | `SUPABASE_SERVICE_ROLE_KEY` | The Supabase `service_role` secret |
+   | `SUPABASE_SERVICE_ROLE_KEY` | Supabase server-side secret key (`sb_secret_…`) or legacy `service_role` key |
    | `VITE_API_URL` | `https://civicai-api.onrender.com/api` |
 
    The two `.onrender.com` values correspond to the service names in `render.yaml`. If you rename either service because its name is unavailable, enter the new exact frontend origin in `CORS_ORIGINS` and the new API URL in `VITE_API_URL`.

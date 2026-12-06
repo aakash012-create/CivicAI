@@ -11,6 +11,13 @@ def remote_storage_enabled() -> bool:
     return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY)
 
 
+def _supabase_auth_headers() -> dict[str, str]:
+    headers = {"apikey": SUPABASE_SERVICE_ROLE_KEY}
+    if not SUPABASE_SERVICE_ROLE_KEY.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {SUPABASE_SERVICE_ROLE_KEY}"
+    return headers
+
+
 def upload_to_supabase(contents: bytes, filename: str, content_type: str) -> str | None:
     if not remote_storage_enabled():
         return None
@@ -20,8 +27,7 @@ def upload_to_supabase(contents: bytes, filename: str, content_type: str) -> str
         f"{SUPABASE_URL}/storage/v1/object/{bucket}/{object_name}",
         data=contents,
         headers={
-            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
-            "apikey": SUPABASE_SERVICE_ROLE_KEY,
+            **_supabase_auth_headers(),
             "Content-Type": content_type,
             "x-upsert": "false",
         },
@@ -47,10 +53,7 @@ def download_from_supabase(reference: str) -> tuple[bytes, str] | None:
     object_path = urllib.parse.quote(object_name, safe="/")
     request = urllib.request.Request(
         f"{SUPABASE_URL}/storage/v1/object/{bucket}/{object_path}",
-        headers={
-            "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
-            "apikey": SUPABASE_SERVICE_ROLE_KEY,
-        },
+        headers=_supabase_auth_headers(),
         method="GET",
     )
     try:

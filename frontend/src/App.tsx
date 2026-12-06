@@ -159,8 +159,8 @@ function App() {
   const navItems = useMemo(() => {
     const items: { id: View; label: string; icon: typeof LayoutDashboard; count?: number }[] = [
       { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-      { id: 'reports', label: 'All reports', icon: ClipboardList, count: reports.length },
-      { id: 'map', label: 'Neighborhood map', icon: Map },
+      { id: 'reports', label: user?.role === 'citizen' ? 'My reports' : 'All reports', icon: ClipboardList, count: reports.length },
+      { id: 'map', label: user?.role === 'citizen' ? 'My report map' : 'Neighborhood map', icon: Map },
     ]
     if (user?.role === 'admin') items.push({ id: 'team', label: 'Field team', icon: HardHat })
     return items
@@ -228,7 +228,7 @@ function App() {
             <button className="rounded-lg p-2 text-slate-500 lg:hidden" onClick={() => setMobileMenu((open) => !open)} aria-label="Open navigation">{mobileMenu ? <X size={20} /> : <Menu size={20} />}</button>
             <div className="lg:hidden"><Brand compact /></div>
             <div className="hidden h-8 w-px bg-slate-200 sm:block lg:hidden" />
-            <div className="hidden sm:block"><div className="text-sm font-semibold">{view === 'overview' ? 'Overview' : view === 'reports' ? 'Community reports' : view === 'map' ? 'Neighborhood map' : 'Field team'}</div><div className="mt-0.5 text-[11px] text-slate-400">CivicAI community workspace</div></div>
+            <div className="hidden sm:block"><div className="text-sm font-semibold">{view === 'overview' ? 'Overview' : view === 'reports' ? (user.role === 'citizen' ? 'My reports' : 'Community reports') : view === 'map' ? (user.role === 'citizen' ? 'My report map' : 'Neighborhood map') : 'Field team'}</div><div className="mt-0.5 text-[11px] text-slate-400">CivicAI community workspace</div></div>
           </div>
           <div className="flex items-center gap-2 sm:gap-3">
             <div className="relative hidden md:block">
@@ -257,7 +257,7 @@ function App() {
           {loadError && <div role="alert" className="mb-5 flex items-center justify-between rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm text-red-700"><span>{loadError}</span><button onClick={() => setRefreshKey((key) => key + 1)} className="ml-3 shrink-0 font-semibold underline">Try again</button></div>}
           {view === 'overview' && token && <Overview token={token} user={user} reports={reports} analytics={analytics} aiStatus={aiStatus} loading={loadingData} isStaff={isStaff} onViewReports={() => setView('reports')} onOpenReport={() => setReportModal(true)} onStatusChange={changeStatus} statusBusy={statusBusy} />}
           {view === 'reports' && token && <ReportsView token={token} reports={reports} loading={loadingData} isStaff={isStaff} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onStatusChange={changeStatus} statusBusy={statusBusy} />}
-          {view === 'map' && <MapView reports={reports} loading={loadingData} onViewReports={() => setView('reports')} />}
+          {view === 'map' && <MapView reports={reports} loading={loadingData} isStaff={isStaff} onViewReports={() => setView('reports')} />}
           {view === 'team' && user.role === 'admin' && token && <TeamView token={token} />}
         </div>
       </main>
@@ -497,7 +497,7 @@ function Overview({
 
   return <div className="space-y-6">
     <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-      <div><div className="text-xs font-medium text-slate-500">{todayLabel} <span className="mx-1.5 text-slate-300">/</span> Community reports</div><h1 className="mt-2 text-[27px] font-semibold tracking-[-.045em] text-[#202820] sm:text-[32px]">Good to see you, {firstName}<span className="text-leaf">.</span></h1><p className="mt-1 text-sm text-slate-500">{isStaff ? 'Here’s what your community needs today.' : 'Here’s what’s happening around your neighborhood.'}</p></div>
+      <div><div className="text-xs font-medium text-slate-500">{todayLabel} <span className="mx-1.5 text-slate-300">/</span> {isStaff ? 'Community reports' : 'My reports'}</div><h1 className="mt-2 text-[27px] font-semibold tracking-[-.045em] text-[#202820] sm:text-[32px]">Good to see you, {firstName}<span className="text-leaf">.</span></h1><p className="mt-1 text-sm text-slate-500">{isStaff ? 'Here’s what your community needs today.' : 'Here are the updates on the reports you submitted.'}</p></div>
       <div className="flex items-center gap-2 self-start rounded-xl border border-[#dfeadd] bg-white px-3 py-2.5 sm:self-auto"><span className="grid h-7 w-7 place-items-center rounded-lg bg-[#eff6e8] text-leaf"><Sparkles size={15} /></span><span className="text-[11px] font-medium text-slate-600">{aiStatus?.gemini_enabled ? 'Gemini triage on' : 'Smart triage ready'}</span><span className={`ml-1 h-1.5 w-1.5 rounded-full ${aiStatus?.gemini_enabled || aiStatus?.fallback_enabled ? 'bg-[#59a56e]' : 'bg-slate-300'}`} /></div>
     </div>
 
@@ -510,7 +510,7 @@ function Overview({
     </section>
 
     <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-      <MetricCard label="Total reports" value={analytics?.total_reports ?? '—'} caption="Shared by your community" icon={ClipboardList} tone="green" />
+      <MetricCard label={isStaff ? 'Total reports' : 'Your reports'} value={analytics?.total_reports ?? '—'} caption={isStaff ? 'Shared by your community' : 'Submitted by you'} icon={ClipboardList} tone="green" />
       <MetricCard label="Needs attention" value={analytics?.open_reports ?? '—'} caption="Open for staff review" icon={Activity} tone="amber" />
       <MetricCard label="Resolved" value={analytics?.resolved_reports ?? '—'} caption="Issues moving forward" icon={CircleCheck} tone="blue" />
       <MetricCard label="Resolution rate" value={analytics ? `${Math.round(analytics.resolution_rate)}%` : '—'} caption="Of reports completed" icon={BarChart3} tone="violet" />
@@ -518,14 +518,14 @@ function Overview({
 
     <div className="grid gap-5 xl:grid-cols-[1.05fr_.95fr]">
       <section className="rounded-2xl border border-line bg-white p-4 shadow-card sm:p-5">
-        <div className="flex items-start justify-between"><div><h3 className="text-sm font-semibold text-[#27322a]">Reports this week</h3><p className="mt-1 text-[11px] text-slate-500">New issues shared over the last 7 days</p></div><span className="rounded-lg bg-[#f2f7ed] p-2 text-leaf"><BarChart3 size={16} /></span></div>
+        <div className="flex items-start justify-between"><div><h3 className="text-sm font-semibold text-[#27322a]">{isStaff ? 'Reports this week' : 'Your reports this week'}</h3><p className="mt-1 text-[11px] text-slate-500">{isStaff ? 'New issues shared over the last 7 days' : 'Reports you submitted in the last 7 days'}</p></div><span className="rounded-lg bg-[#f2f7ed] p-2 text-leaf"><BarChart3 size={16} /></span></div>
         <div className="mt-4 h-[188px]"><Suspense fallback={<div className="grid h-full place-items-center text-xs text-slate-400"><LoaderCircle size={18} className="animate-spin" /></div>}><ActivityChart data={analytics?.last_seven_days || []} loading={loading} /></Suspense></div>
-        <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500"><span className="h-2 w-2 rounded-sm bg-leaf" /> New community reports</div>
+        <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500"><span className="h-2 w-2 rounded-sm bg-leaf" /> {isStaff ? 'New community reports' : 'Your reports'}</div>
       </section>
       <section className="overflow-hidden rounded-2xl border border-line bg-white shadow-card">
-        <div className="flex items-start justify-between px-4 pb-3 pt-4 sm:px-5 sm:pt-5"><div><h3 className="text-sm font-semibold text-[#27322a]">Neighborhood pulse</h3><p className="mt-1 text-[11px] text-slate-500">Reported issues around your community</p></div><button onClick={onViewReports} className="flex items-center gap-1 text-[11px] font-semibold text-leaf hover:text-[#1d5d3b]">Explore map <ArrowUpRight size={13} /></button></div>
+        <div className="flex items-start justify-between px-4 pb-3 pt-4 sm:px-5 sm:pt-5"><div><h3 className="text-sm font-semibold text-[#27322a]">{isStaff ? 'Neighborhood pulse' : 'Your reported locations'}</h3><p className="mt-1 text-[11px] text-slate-500">{isStaff ? 'Reported issues around your community' : 'Map of the reports you submitted'}</p></div><button onClick={onViewReports} className="flex items-center gap-1 text-[11px] font-semibold text-leaf hover:text-[#1d5d3b]">{isStaff ? 'Explore map' : 'View map'} <ArrowUpRight size={13} /></button></div>
         <Suspense fallback={<MapLoading className="h-[220px] sm:h-[230px]" />}><MapPanel reports={reports} className="h-[220px] sm:h-[230px]" /></Suspense>
-        <div className="flex items-center justify-between px-4 py-3 text-[10px] text-slate-500 sm:px-5"><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#df6854]" />High priority</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#397b60]" />Community reports</span><span className="font-medium text-slate-400">OpenStreetMap</span></div>
+        <div className="flex items-center justify-between px-4 py-3 text-[10px] text-slate-500 sm:px-5"><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#df6854]" />High priority</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#397b60]" />{isStaff ? 'Community reports' : 'Your reports'}</span><span className="font-medium text-slate-400">OpenStreetMap</span></div>
       </section>
     </div>
 
@@ -535,7 +535,7 @@ function Overview({
     </section> : null}
 
     <section className="overflow-hidden rounded-2xl border border-line bg-white shadow-card">
-      <div className="flex items-center justify-between border-b border-line px-4 py-4 sm:px-5"><div><h3 className="text-sm font-semibold text-[#27322a]">Priority reports</h3><p className="mt-1 text-[11px] text-slate-500">The most urgent reports in your area</p></div><button onClick={onViewReports} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-leaf transition hover:bg-green-50">View all <ChevronRight size={14} /></button></div>
+      <div className="flex items-center justify-between border-b border-line px-4 py-4 sm:px-5"><div><h3 className="text-sm font-semibold text-[#27322a]">{isStaff ? 'Priority reports' : 'Your reports'}</h3><p className="mt-1 text-[11px] text-slate-500">{isStaff ? 'The most urgent reports in your area' : 'Your reports and their current status'}</p></div><button onClick={onViewReports} className="flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-leaf transition hover:bg-green-50">View all <ChevronRight size={14} /></button></div>
       {loading ? <div className="grid min-h-40 place-items-center text-xs text-slate-400"><LoaderCircle size={18} className="animate-spin" /></div> : topReports.length ? <div className="divide-y divide-line">{topReports.map((report) => <ReportRow key={report.id} token={token} report={report} isStaff={isStaff} onStatusChange={onStatusChange} statusBusy={statusBusy === report.id} />)}</div> : <EmptyReports onOpenReport={onOpenReport} />}
     </section>
     <div className="flex flex-col justify-between gap-2 pb-2 text-[10px] text-slate-400 sm:flex-row"><span className="inline-flex items-center gap-1.5"><ShieldCheck size={13} /> Standalone report tracking workspace</span><span>AI triage: {aiStatus?.gemini_enabled ? aiStatus.gemini_model : 'rule-based fallback'}{aiStatus?.yolo_enabled ? ' + local YOLO' : ''}</span></div>
@@ -585,7 +585,7 @@ function ReportsView({ token, reports, loading, isStaff, search, setSearch, stat
   statusBusy: number | null
 }) {
   return <div className="space-y-5">
-    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><div className="text-xs font-medium text-slate-500">Community / Reports</div><h1 className="mt-2 text-[28px] font-semibold tracking-[-.05em]">All reports</h1><p className="mt-1 text-sm text-slate-500">Follow issues from first report through resolution.</p></div><div className="text-xs text-slate-500"><span className="font-semibold text-ink">{reports.length}</span> reports shown</div></div>
+    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><div className="text-xs font-medium text-slate-500">{isStaff ? 'Community / Reports' : 'My account / Reports'}</div><h1 className="mt-2 text-[28px] font-semibold tracking-[-.05em]">{isStaff ? 'All reports' : 'My reports'}</h1><p className="mt-1 text-sm text-slate-500">{isStaff ? 'Follow issues from first report through resolution.' : 'Follow your reports and their status through resolution.'}</p></div><div className="text-xs text-slate-500"><span className="font-semibold text-ink">{reports.length}</span> {isStaff ? 'reports shown' : 'of your reports'}</div></div>
     <section className="overflow-hidden rounded-2xl border border-line bg-white shadow-card">
       <div className="flex flex-col gap-3 border-b border-line p-4 sm:flex-row sm:items-center sm:justify-between sm:px-5"><div className="relative flex-1 sm:max-w-md"><Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search by issue, street, or category" className="w-full rounded-xl border border-slate-200 bg-[#fbfcfa] py-2.5 pl-9 pr-3 text-xs outline-none focus:border-green-300" /></div><div className="flex items-center gap-2"><span className="text-[11px] text-slate-500">Status</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} className="rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-600 outline-none focus:border-green-300"><option value="">All statuses</option><option value="reported">Reported</option><option value="under_review">Under review</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select></div></div>
       {loading ? <div className="grid min-h-56 place-items-center text-sm text-slate-400"><LoaderCircle size={19} className="animate-spin" /></div> : reports.length ? <div className="divide-y divide-line">{reports.map((report) => <ReportRow key={report.id} token={token} report={report} isStaff={isStaff} onStatusChange={onStatusChange} statusBusy={statusBusy === report.id} />)}</div> : <div className="px-5 py-16 text-center"><Search className="mx-auto text-slate-300" size={25} /><div className="mt-3 text-sm font-semibold text-slate-700">No reports match those filters</div><p className="mt-1 text-xs text-slate-500">Try a different search or status.</p></div>}
@@ -593,12 +593,12 @@ function ReportsView({ token, reports, loading, isStaff, search, setSearch, stat
   </div>
 }
 
-function MapView({ reports, loading, onViewReports }: { reports: Report[]; loading: boolean; onViewReports: () => void }) {
+function MapView({ reports, loading, isStaff, onViewReports }: { reports: Report[]; loading: boolean; isStaff: boolean; onViewReports: () => void }) {
   const hotSpots = [...reports].sort((a, b) => b.severity - a.severity).slice(0, 5)
   return <div className="space-y-5">
-    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><div className="text-xs font-medium text-slate-500">Community / Area map</div><h1 className="mt-2 text-[28px] font-semibold tracking-[-.05em]">Neighborhood map</h1><p className="mt-1 text-sm text-slate-500">See where the community could use a hand.</p></div><div className="rounded-lg border border-line bg-white px-3 py-2 text-[11px] font-medium text-slate-600"><MapPin size={13} className="mr-1.5 inline text-leaf" />Report locations</div></div>
+    <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end"><div><div className="text-xs font-medium text-slate-500">{isStaff ? 'Community / Area map' : 'My account / Report map'}</div><h1 className="mt-2 text-[28px] font-semibold tracking-[-.05em]">{isStaff ? 'Neighborhood map' : 'My report map'}</h1><p className="mt-1 text-sm text-slate-500">{isStaff ? 'See where the community could use a hand.' : 'See the locations you included in your reports.'}</p></div><div className="rounded-lg border border-line bg-white px-3 py-2 text-[11px] font-medium text-slate-600"><MapPin size={13} className="mr-1.5 inline text-leaf" />Report locations</div></div>
     <div className="grid gap-5 xl:grid-cols-[1fr_330px]">
-      <section className="overflow-hidden rounded-2xl border border-line bg-white p-2 shadow-card sm:p-3"><Suspense fallback={<MapLoading className="h-[460px] rounded-xl sm:h-[600px]" />}><MapPanel reports={reports} className="h-[460px] rounded-xl sm:h-[600px]" /></Suspense><div className="flex flex-wrap items-center gap-4 px-2 pb-1 pt-3 text-[10px] text-slate-500"><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#df6854]" />Urgent</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#e6a64d]" />High priority</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#397b60]" />Other reports</span><span className="ml-auto text-slate-400">Map tiles © OpenStreetMap</span></div></section>
+      <section className="overflow-hidden rounded-2xl border border-line bg-white p-2 shadow-card sm:p-3"><Suspense fallback={<MapLoading className="h-[460px] rounded-xl sm:h-[600px]" />}><MapPanel reports={reports} className="h-[460px] rounded-xl sm:h-[600px]" /></Suspense><div className="flex flex-wrap items-center gap-4 px-2 pb-1 pt-3 text-[10px] text-slate-500"><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#df6854]" />Urgent</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#e6a64d]" />High priority</span><span className="flex items-center gap-1.5"><span className="h-2 w-2 rounded-full bg-[#397b60]" />{isStaff ? 'Other reports' : 'Your reports'}</span><span className="ml-auto text-slate-400">Map tiles © OpenStreetMap</span></div></section>
       <aside className="rounded-2xl border border-line bg-white p-4 shadow-card sm:p-5"><div className="flex items-start justify-between"><div><h2 className="text-sm font-semibold">Priority queue</h2><p className="mt-1 text-[11px] text-slate-500">Reports to keep in view</p></div><span className="rounded-lg bg-[#fbf0e9] p-2 text-[#c56c4d]"><TriangleAlert size={16} /></span></div>
         {loading ? <div className="grid h-32 place-items-center"><LoaderCircle size={18} className="animate-spin text-slate-400" /></div> : <div className="mt-4 divide-y divide-line">{hotSpots.map((report) => <button key={report.id} onClick={onViewReports} className="block w-full py-3 text-left transition hover:bg-slate-50"><div className="flex items-start gap-2.5"><span className={`mt-1 h-2 w-2 shrink-0 rounded-full ${report.severity >= 5 ? 'bg-[#df6854]' : 'bg-[#e6a64d]'}`} /><span className="min-w-0 flex-1"><span className="block truncate text-xs font-semibold text-slate-700">{report.title}</span><span className="mt-1 block truncate text-[10px] text-slate-400">{report.address || report.category}</span></span><ChevronRight size={14} className="mt-1 text-slate-300" /></div></button>)}</div>}
         <div className="mt-3 rounded-xl bg-[#f5f8f2] p-3"><div className="text-[11px] font-semibold text-[#375f42]">Map legend</div><p className="mt-1 text-[10px] leading-4 text-slate-500">Each marker represents a community report. Select one to see its issue and current status.</p></div>

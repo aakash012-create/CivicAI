@@ -268,7 +268,7 @@ def list_reports(
             | Report.recipient_name.ilike(needle)
         )
     if user.role == "citizen":
-        statement = statement.where(or_(Report.is_private.is_(False), Report.created_by_id == user.id))
+        statement = statement.where(Report.created_by_id == user.id)
     if category and category in CATEGORIES:
         statement = statement.where(Report.category == category)
     if report_status in {"reported", "under_review", "in_progress", "resolved"}:
@@ -399,7 +399,7 @@ def get_report(
     report = db.get(Report, report_id)
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found")
-    if report.is_private and user.role == "citizen" and report.created_by_id != user.id:
+    if user.role == "citizen" and report.created_by_id != user.id:
         raise HTTPException(status_code=404, detail="Report not found")
     return report
 
@@ -413,7 +413,7 @@ def get_report_image(
     report = db.get(Report, report_id)
     if report is None or not report.image_url:
         raise HTTPException(status_code=404, detail="Report image not found")
-    if report.is_private and user.role == "citizen" and report.created_by_id != user.id:
+    if user.role == "citizen" and report.created_by_id != user.id:
         raise HTTPException(status_code=404, detail="Report image not found")
     if report.image_url.startswith("supabase://"):
         stored_image = download_from_supabase(report.image_url)
@@ -461,7 +461,10 @@ def analytics(
     user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> AnalyticsOut:
-    reports = list(db.scalars(select(Report)).all())
+    statement = select(Report)
+    if user.role == "citizen":
+        statement = statement.where(Report.created_by_id == user.id)
+    reports = list(db.scalars(statement).all())
     total = len(reports)
     resolved = [report for report in reports if report.status == "resolved"]
     open_count = total - len(resolved)

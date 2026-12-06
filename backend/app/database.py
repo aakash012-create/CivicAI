@@ -7,6 +7,17 @@ from sqlalchemy.pool import StaticPool
 from .config import DATABASE_URL
 
 
+def _normalize_database_url(url: str) -> str:
+    """Use the installed psycopg v3 driver for common hosted Postgres URL formats."""
+    for prefix in ("postgres://", "postgresql://", "postgresql+psycopg2://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
+DATABASE_URL = _normalize_database_url(DATABASE_URL)
+
+
 class Base(DeclarativeBase):
     pass
 
